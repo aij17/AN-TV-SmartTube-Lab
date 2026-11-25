@@ -1,0 +1,23 @@
+{
+  "smarttube": "https://github.com/yuliskov/SmartTube",
+  "mrx": "https://huggingface.co/audiojs/mrx",
+  "mrx_sha256": "d876c92d224f5d8cd2207d528b23369da895a6de71fb24132416fcb16f9f8424",
+  "original_model": "https://github.com/merlresearch/cocktail-fork-separation",
+  "licenses": [
+    "MIT (SmartTube)",
+    "Apache-2.0 (ExoPlayer)",
+    "MIT (MERL/MRX)",
+    "MIT (ONNX Runtime)"
+  ],
+  "upstream_commit": "b6a1c8221fa395f91786d29202454b864df2a91e",
+  "upstream": "https://github.com/yuliskov/SmartTube",
+  "derived_model_note": "Only exact music outputs retained; shared branch dependencies remain. Portable ORT conversion used ORT_DISABLE_ALL.",
+  "common/libs/onnxruntime-android-1.22.0.aar": {
+    "bytes": 28515295,
+    "sha256": "04a4617a9c797cf49225595e45b5546081cb34c86ac817581141577d3b7dbfe2"
+  },
+  "common/src/main/assets/musiclab/mrx.ort": {
+    "bytes": 22177376,
+    "sha256": "198bd8a9332d06a161ea7a2cbeec91cd8a99b88460124a3fc143c1878e247ad3"
+  }
+}

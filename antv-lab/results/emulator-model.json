@@ -1,0 +1,31 @@
+{
+  "model": "MRX music branch",
+  "abi": "arm64-v8a",
+  "network_only": true,
+  "audio_permission": false,
+  "rows": [
+    {
+      "threads": 2,
+      "load_seconds": 0.07048625,
+      "times": [
+        0.792540209,
+        0.357907334,
+        0.347423625,
+        0.346642209
+      ],
+      "native_heap_bytes": 161070576
+    },
+    {
+      "threads": 4,
+      "load_seconds": 0.040344958,
+      "times": [
+        1.072526125,
+        0.889236626,
+        0.963418625,
+        0.949106917
+      ],
+      "native_heap_bytes": 161191184
+    }
+  ],
+  "status": "done"
+}

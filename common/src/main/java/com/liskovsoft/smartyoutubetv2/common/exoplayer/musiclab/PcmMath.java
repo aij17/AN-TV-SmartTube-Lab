@@ -1,0 +1,18 @@
+package com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab;
+/** Real-valued, bounded FFT front/back end matching normalized periodic-Hann PyTorch STFT. */
+public final class PcmMath {
+ private PcmMath(){} public static final int HOP=256;
+ public static void fft(float[] re,float[] im,boolean inverse){int n=re.length;if(Integer.bitCount(n)!=1||im.length!=n)throw new IllegalArgumentException();
+ for(int i=1,j=0;i<n;i++){int bit=n>>>1;for(; (j&bit)!=0;bit>>>=1)j^=bit;j^=bit;if(i<j){float x=re[i];re[i]=re[j];re[j]=x;x=im[i];im[i]=im[j];im[j]=x;}}
+ for(int len=2;len<=n;len<<=1){double angle=(inverse?2:-2)*Math.PI/len;double wr0=Math.cos(angle),wi0=Math.sin(angle);for(int i=0;i<n;i+=len){double wr=1,wi=0;for(int j=0;j<len/2;j++){int a=i+j,b=a+len/2;double tr=re[b]*wr-im[b]*wi,ti=re[b]*wi+im[b]*wr;float ar=re[a],ai=im[a];re[a]=(float)(ar+tr);im[a]=(float)(ai+ti);re[b]=(float)(ar-tr);im[b]=(float)(ai-ti);double next=wr*wr0-wi*wi0;wi=wr*wi0+wi*wr0;wr=next;}}}
+ if(inverse)for(int i=0;i<n;i++){re[i]/=n;im[i]/=n;}}
+ public static float[] resample(float[] in,int channels,int from,int to){if(from==to)return in;int frames=in.length/channels,count=(int)Math.round(frames*(double)to/from);float[] out=new float[count*channels];for(int i=0;i<count;i++){double at=i*(double)from/to;int a=Math.min(frames-1,(int)at),b=Math.min(frames-1,a+1);float t=(float)(at-a);for(int c=0;c<channels;c++)out[i*channels+c]=in[a*channels+c]*(1-t)+in[b*channels+c]*t;}return out;}
+ static int reflect(int i,int n){while(i<0||i>=n){if(i<0)i=-i;if(i>=n)i=2*n-2-i;}return i;}
+ public static final class Spectrum {public final int n,frames,bins,length;public final float[] re,im,window;
+ public Spectrum(float[] input,int n){this.n=n;length=input.length;frames=1+length/HOP;bins=n/2+1;window=new float[n];if(NativeDsp.AVAILABLE){float[][] spectrum=NativeDsp.spectrum(input,n);re=spectrum[0];im=spectrum[1];return;}re=new float[bins*frames];im=new float[re.length];for(int i=0;i<n;i++)window[i]=(float)(.5-.5*Math.cos(2*Math.PI*i/n));float scale=(float)(1/Math.sqrt(n));float[] r=new float[n],q=new float[n];for(int t=0;t<frames;t++){for(int i=0;i<n;i++){r[i]=input[reflect(t*HOP+i-n/2,length)]*window[i];q[i]=0;}fft(r,q,false);for(int f=0;f<bins;f++){re[f*frames+t]=r[f]*scale;im[f*frames+t]=q[f]*scale;}}}
+ public float[] magnitude(){float[] x=new float[re.length];for(int i=0;i<x.length;i++)x[i]=(float)Math.sqrt(re[i]*re[i]+im[i]*im[i]);return x;}
+ public float[] maskedInverse(float[] mask){if(NativeDsp.AVAILABLE)return NativeDsp.inverse(re,im,mask,n,length);if(mask.length!=re.length)throw new IllegalArgumentException("Mask shape mismatch");float[] out=new float[length+n],weight=new float[out.length],r=new float[n],q=new float[n];float scale=(float)Math.sqrt(n);for(int t=0;t<frames;t++){for(int f=0;f<bins;f++){int i=f*frames+t;r[f]=re[i]*mask[i];q[f]=im[i]*mask[i];}for(int f=bins;f<n;f++){r[f]=r[n-f];q[f]=-q[n-f];}fft(r,q,true);int start=t*HOP;for(int i=0;i<n&&start+i<out.length;i++){out[start+i]+=r[i]*scale*window[i];weight[start+i]+=window[i]*window[i];}}
+ float[] y=new float[length];for(int i=0;i<length;i++){int j=i+n/2;y[i]=weight[j]>1e-9?out[j]/weight[j]:0;}return y;}}
+ // R128-style K-weighted normalization at 44.1kHz. Per-window gain is undone after music synthesis.
+ public static float loudnessGain(float[] mono){double x1=0,x2=0,y1=0,y2=0,a1=0,a2=0,b1=0,b2=0,sum=0;for(float x:mono){double y=1.530841230050347*x-2.650979995154729*x1+1.169079079921586*x2+1.66365511325602*y1-.7125954280732254*y2;x2=x1;x1=x;y2=y1;y1=y;double z=y-2*a1+a2+1.989169673629795*b1-.9891990357870394*b2;a2=a1;a1=y;b2=b1;b1=z;sum+=z*z;}double lufs=-.691+10*Math.log10(sum/Math.max(1,mono.length)+1e-15);return (float)Math.max(.01,Math.min(100,Math.pow(10,(-27-lufs)/20)));}
+}

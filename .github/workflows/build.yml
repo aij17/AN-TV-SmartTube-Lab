@@ -1,0 +1,72 @@
+name: Build lab APK
+
+# Builds the isolated lab app (com.antv.smarttube.lab, flavor stbeta, debug) and uploads the APKs as an artifact.
+# Signing: the lab key from the LAB_KEYSTORE_B64 / LAB_KEYSTORE_PASSWORD secrets when they are set, so every build updates
+# the last one in place; without them Gradle's throwaway debug key is used and each build must be installed fresh.
+# Never SmartTube's keys, never AN TV's key.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Android SDK pieces this project pins
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;30.0.3" "ndk;21.0.6113669" > /dev/null
+
+      - name: Lab signing key (optional)
+        env:
+          KEY_B64: ${{ secrets.LAB_KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.LAB_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/lab.jks"
+            {
+              echo "storeFile=$RUNNER_TEMP/lab.jks"
+              echo "storePassword=$KEY_PASSWORD"
+              echo "keyAlias=lab"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore.properties
+            echo "Signing with the lab key."
+          else
+            echo "::warning::No lab key secrets: signing with a throwaway debug key. Uninstall the previous lab build before installing this one."
+          fi
+
+      - name: Build
+        run: ./gradlew :smarttubetv:assembleStbetaDebug --no-daemon --max-workers=2 --stacktrace
+
+      - name: Check the package is the isolated one
+        run: |
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          for apk in smarttubetv/build/outputs/apk/stbeta/debug/*.apk; do
+            pkg=$("$AAPT" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            echo "$apk -> $pkg"
+            [ "$pkg" = "com.antv.smarttube.lab" ] || { echo "::error::unexpected package $pkg"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartTube-AN-Music-Lab-${{ github.run_number }}
+          path: smarttubetv/build/outputs/apk/stbeta/debug/*.apk
+          if-no-files-found: error

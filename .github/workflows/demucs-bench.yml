@@ -12,10 +12,13 @@ on:
       threads:
         description: CPU threads
         default: '4'
+      runner:
+        description: ubuntu-latest (x86) or ubuntu-24.04-arm (ARM, like Oracle's free Ampere server)
+        default: ubuntu-24.04-arm
 
 jobs:
   bench:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +27,7 @@ jobs:
           python-version: '3.11'
       - name: Install (CPU-only PyTorch)
         run: |
-          pip install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu || pip install --quiet torch torchaudio
           pip install --quiet demucs soundfile numpy
       - name: CPU
         run: lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2

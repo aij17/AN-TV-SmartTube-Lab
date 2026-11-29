@@ -1,0 +1,34 @@
+name: Demucs CPU speed
+
+# Measures how fast Demucs separates audio on a plain 4-core CPU with no GPU (GitHub's runner),
+# as a stand-in for a free CPU server such as Oracle Cloud's Always Free tier. Manual only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: Demucs models, comma separated
+        default: htdemucs,hdemucs_mmi
+      threads:
+        description: CPU threads
+        default: '4'
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install (CPU-only PyTorch)
+        run: |
+          pip install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet demucs soundfile numpy
+      - name: CPU
+        run: lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
+      - name: Measure
+        env:
+          OMP_NUM_THREADS: ${{ inputs.threads }}
+        run: python -c "import torch; torch.set_num_threads(int('${{ inputs.threads }}'))" && python server/bench.py "${{ inputs.models }}" cpu

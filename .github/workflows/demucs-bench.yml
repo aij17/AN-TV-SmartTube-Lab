@@ -28,7 +28,9 @@ jobs:
       - name: Install (CPU-only PyTorch)
         run: |
           pip install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu || pip install --quiet torch torchaudio
-          pip install --quiet demucs soundfile numpy
+          # only what separation needs: some optional extras (mp3/opus encoders) have no ARM wheels
+          pip install --quiet --no-deps demucs dora-search
+          pip install --quiet einops julius openunmix pyyaml tqdm omegaconf retrying treetable submitit soundfile numpy
       - name: CPU
         run: lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
       - name: Measure

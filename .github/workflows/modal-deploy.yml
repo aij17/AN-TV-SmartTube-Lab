@@ -1,0 +1,43 @@
+name: Remove-music server (Modal)
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_seconds:
+        description: "Length of the test clip sent after deploy (seconds)"
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      LAB_KEY: ${{ secrets.LAB_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install modal "fastapi[standard]"
+      - name: Store the access key on Modal
+        run: modal secret create antv-lab-key LAB_KEY="$LAB_KEY" --force
+      - name: Deploy
+        run: modal deploy server/modal_app.py | tee deploy.log
+      - name: Speed test (cold, then warm)
+        run: |
+          URL=$(grep -oE 'https://[^ ]*remove-music[^ ]*modal\.run' deploy.log | head -1)
+          echo "endpoint: $URL"
+          sudo apt-get -qq install -y ffmpeg >/dev/null
+          ffmpeg -v error -f lavfi -i "sine=f=220:d=${{ inputs.test_seconds }}" -f lavfi -i "anoisesrc=d=${{ inputs.test_seconds }}:a=0.05" \
+            -filter_complex amix=inputs=2 -ac 2 -c:a libopus -b:a 64k clip.webm
+          ls -l clip.webm
+          for run in cold warm warm; do
+            curl -sS -o out.ogg -D h.txt -w "$run: HTTP %{http_code} total=%{time_total}s up=%{size_upload}B down=%{size_download}B\n" \
+              -H "X-Key: $LAB_KEY" --data-binary @clip.webm "$URL"
+            grep -i x-timing h.txt || true
+          done
+          echo "without key:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" --data-binary @clip.webm "$URL"

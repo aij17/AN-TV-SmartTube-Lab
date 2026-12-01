@@ -28,7 +28,7 @@ jobs:
       - name: Deploy
         run: |
           set -o pipefail
-          modal deploy server/modal_app.py | tee deploy.log
+          COLUMNS=400 modal deploy server/modal_app.py | tee deploy.log
       - name: Speed test (cold, then warm)
         run: |
           URL=$(grep -oE 'https://[^ ]*remove-music[^ ]*modal\.run' deploy.log | head -1)

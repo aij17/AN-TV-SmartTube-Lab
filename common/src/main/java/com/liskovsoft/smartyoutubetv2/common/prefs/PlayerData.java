@@ -128,7 +128,10 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
         }
     }
 
+    private final boolean mIsMusicLab;
+
     private PlayerData(Context context) {
+        mIsMusicLab = "com.antv.smarttube.lab".equals(context.getPackageName());
         mPrefs = AppPrefs.instance(context);
         mPrefs.addListener(this);
         initSubtitleStyles();
@@ -711,6 +714,9 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
     }
 
     public FormatItem getDefaultAudioFormat() {
+        if (mIsMusicLab) {
+            return FormatItem.AUDIO_HQ_MP4A; // stereo: the remove-music path handles 1 or 2 channels, not 5.1
+        }
         // Android 4 (probably some others) doesn't support opus (ac3 will be reverted to opus)
         // Note, 5.1 mp4a doesn't work in 5.1 mode
         // Use opus (ac3 fallback) on modern devices. vp9 and opus should be supported at the same time?
@@ -718,6 +724,12 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
     }
 
     public FormatItem getDefaultVideoFormat() {
+        // AN TV lab: start light (360p AVC, about 0.6 Mbps) so a slow home line can play and still carry the voice to
+        // the remove-music server; higher qualities stay one click away in the quality menu.
+        if (mIsMusicLab) {
+            return FormatItem.VIDEO_SD_AVC_30;
+        }
+
         FormatItem formatItem = mDefaultVideoFormats.get(Build.MODEL);
 
         if (formatItem == null) {

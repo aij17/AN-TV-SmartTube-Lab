@@ -12,8 +12,8 @@ import java.util.Properties;
 
 /**
  * Worker-thread only. Sends one window of audio to the remove-music server and returns the voice track.
- * Wire format both ways: mono IMA ADPCM (Python audioop layout, high nibble first, state starts at 0/0) at half the
- * player's sample rate, about 96 kbps each way at 48 kHz, so it fits beside the video on a slow home line.
+ * Wire format both ways: mono IMA ADPCM (Python audioop layout, high nibble first, state starts at 0/0) at a third of the
+ * player's sample rate, about 64 kbps each way, so it fits beside the video on a slow home line.
  * No codec priming delay, so the returned window lines up sample for sample with what was sent.
  */
 public final class RemoteEngine {
@@ -29,28 +29,56 @@ public final class RemoteEngine {
         if (url.isEmpty() || key.isEmpty()) throw new IOException("remove-music server is not configured in this build");
     }
 
+    /** The wire carries every FACTOR-th sample: 16 kHz from 48 kHz (14.7 kHz from 44.1), about 64 kbps each way. */
+    private static final int FACTOR = 3;
+    private static long sWarmedAt;
+
+    /** Wakes the server while the video is still loading, so the first window does not pay the ~20 s cold start. */
+    public static void warmUp(Context c) {
+        synchronized (RemoteEngine.class) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (sWarmedAt != 0 && now - sWarmedAt < 90000) return;
+            sWarmedAt = now;
+        }
+        Context app = c.getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                long t0 = System.nanoTime();
+                new RemoteEngine(app).post(Adpcm.encode(new short[8000]), 16000);
+                Log.i(TAG, "warm-up ms=" + (System.nanoTime() - t0) / 1000000);
+            } catch (Exception e) {
+                Log.w(TAG, "warm-up failed: " + e);
+            }
+        }, TAG + "-warm");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** Interleaved float PCM in, same length out: the voice in every channel. */
     public float[] process(float[] original, int channels, int rate) throws IOException {
         int frames = original.length / channels;
-        int half = (frames + 1) / 2;
-        short[] down = new short[half + (half & 1)];
-        float prev = 0;
-        for (int i = 0; i < half; i++) {
-            float a = mono(original, channels, 2 * i), b = 2 * i + 1 < frames ? mono(original, channels, 2 * i + 1) : a;
-            float v = 0.25f * prev + 0.5f * a + 0.25f * b;   // light low-pass before dropping every other sample
-            prev = b;
+        int small = (frames + FACTOR - 1) / FACTOR;
+        short[] down = new short[small + (small & 1)];
+        for (int i = 0; i < small; i++) {
+            float s = 0;
+            int n = 0;
+            for (int k = i * FACTOR; k < Math.min(frames, i * FACTOR + FACTOR); k++, n++) s += mono(original, channels, k);
+            float v = s / Math.max(1, n);   // box filter, then keep one sample in FACTOR
             down[i] = (short) Math.round(Math.max(-1f, Math.min(32767f / 32768, v)) * 32768);
         }
         long t0 = System.nanoTime();
-        byte[] reply = post(Adpcm.encode(down), rate / 2);
+        byte[] reply = post(Adpcm.encode(down), rate / FACTOR);
         long t1 = System.nanoTime();
         short[] voice = Adpcm.decode(reply);
-        if (voice.length < half) throw new IOException("short reply: " + voice.length + " < " + half);
+        if (voice.length < small) throw new IOException("short reply: " + voice.length + " < " + small);
         float[] out = new float[original.length];
         for (int i = 0; i < frames; i++) {
-            int j = i / 2;
-            float v = (i & 1) == 0 ? voice[j] : 0.5f * (voice[j] + voice[Math.min(j + 1, half - 1)]);
-            v /= 32768f;
+            // sample i sits at (i - (FACTOR-1)/2) / FACTOR on the small grid: interpolate between its neighbours
+            float pos = (i - (FACTOR - 1) / 2f) / FACTOR;
+            int j = (int) Math.floor(pos);
+            float f = pos - j;
+            float a = voice[Math.max(0, Math.min(small - 1, j))], b = voice[Math.max(0, Math.min(small - 1, j + 1))];
+            float v = (a + (b - a) * f) / 32768f;
             if (!Float.isFinite(v)) throw new IOException("non-finite reply");
             for (int c = 0; c < channels; c++) out[i * channels + c] = v;
         }
@@ -68,7 +96,7 @@ public final class RemoteEngine {
         HttpURLConnection http = (HttpURLConnection) new URL(url + "?fmt=adpcm&rate=" + wireRate).openConnection();
         try {
             http.setConnectTimeout(8000);
-            http.setReadTimeout(45000);   // a cold server needs about 20 s
+            http.setReadTimeout(25000);   // a cold server needs about 20 s; later windows have their own deadline
             http.setDoOutput(true);
             http.setRequestMethod("POST");
             http.setRequestProperty("X-Key", key);

@@ -81,10 +81,15 @@ public class PlayerSettingsPresenter extends BasePresenter<Void> {
         appendDeveloperCategory(settingsPresenter);
         if (getContext().getPackageName().equals("com.antv.smarttube.lab")) {
             settingsPresenter.appendCheckedCategory("AN TV · تجربة إزالة الموسيقى",
-                java.util.Collections.singletonList(UiOptionItem.from(
-                    "إزالة الموسيقى تجريبيًا — أعد فتح الفيديو بعد التغيير",
-                    option -> com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.setEnabled(getContext(), option.isSelected()),
-                    com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.enabled(getContext()))));
+                java.util.Arrays.asList(
+                    UiOptionItem.from(
+                        "إزالة الموسيقى تجريبيًا — أعد فتح الفيديو بعد التغيير",
+                        option -> com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.setEnabled(getContext(), option.isSelected()),
+                        com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.enabled(getContext())),
+                    UiOptionItem.from(
+                        "جودة الفيديو تلقائية حسب سرعة النت (حتى 1080p)",
+                        option -> com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.setAutoVideo(getContext(), option.isSelected()),
+                        com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.autoVideo(getContext()))));
         }
 
         settingsPresenter.showDialog(getContext().getString(R.string.settings_player), mOnFinish);

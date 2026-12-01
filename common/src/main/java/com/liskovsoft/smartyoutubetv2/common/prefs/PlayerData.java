@@ -129,9 +129,12 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
     }
 
     private final boolean mIsMusicLab;
+    private final Context mLabContext;
 
     private PlayerData(Context context) {
         mIsMusicLab = "com.antv.smarttube.lab".equals(context.getPackageName());
+        mLabContext = context.getApplicationContext();
+        com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.autoVideo(mLabContext);
         mPrefs = AppPrefs.instance(context);
         mPrefs.addListener(this);
         initSubtitleStyles();
@@ -390,6 +393,9 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
         switch (format.getType()) {
             case FormatItem.TYPE_VIDEO:
                 mVideoFormat = format;
+                if (mIsMusicLab) { // a quality picked by hand replaces the lab's automatic quality
+                    com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.setAutoVideo(mLabContext, false);
+                }
                 break;
             case FormatItem.TYPE_AUDIO:
                 mAudioFormat = format;
@@ -724,10 +730,9 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
     }
 
     public FormatItem getDefaultVideoFormat() {
-        // AN TV lab: start light (360p AVC, about 0.6 Mbps) so a slow home line can play and still carry the voice to
-        // the remove-music server; higher qualities stay one click away in the quality menu.
+        // AN TV lab: video quality is automatic (see MusicLabPrefs.sAutoVideo); this is only the label and the fallback.
         if (mIsMusicLab) {
-            return FormatItem.VIDEO_SD_AVC_30;
+            return FormatItem.VIDEO_HD_AVC_30;
         }
 
         FormatItem formatItem = mDefaultVideoFormats.get(Build.MODEL);

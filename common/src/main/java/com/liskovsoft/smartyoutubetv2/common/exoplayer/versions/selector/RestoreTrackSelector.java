@@ -125,6 +125,15 @@ public class RestoreTrackSelector extends DefaultTrackSelector {
     @Override
     protected Definition selectVideoTrack(TrackGroupArray groups, int[][] formatSupports, int mixedMimeTypeAdaptationSupports,
                                               Parameters params, boolean enableAdaptiveTrackSelection) throws ExoPlaybackException {
+        if (com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.sAutoVideo) {
+            // AN TV lab: adaptive video. ExoPlayer moves between qualities with the measured speed of the line, up to 1080p.
+            Parameters auto = params.buildUpon().setMaxVideoSize(1920, 1080).build();
+            Definition definition = super.selectVideoTrack(groups, formatSupports, mixedMimeTypeAdaptationSupports, auto, true);
+            // Not reported to the app's selector: it would pin the first track as a fixed override and end the adaptation.
+            Log.d(TAG, "selectVideoTrack: lab adaptive video, tracks=" + (definition != null ? definition.tracks.length : 0));
+            return definition;
+        }
+
         if (mCallback != null) {
             Pair<Definition, MediaTrack> resultPair = mCallback.onSelectVideoTrack(groups, params);
 

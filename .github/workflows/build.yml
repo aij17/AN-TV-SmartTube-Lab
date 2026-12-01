@@ -73,8 +73,15 @@ jobs:
             [ "$pkg" = "com.antv.smarttube.lab" ] || { echo "::error::unexpected package $pkg"; exit 1; }
           done
 
+      # One small artifact per ABI: most TVs need only armeabi-v7a.
       - uses: actions/upload-artifact@v4
         with:
-          name: SmartTube-AN-Music-Lab-${{ github.run_number }}
+          name: SmartTube-AN-Music-Lab-${{ github.run_number }}-armeabi-v7a
+          path: smarttubetv/build/outputs/apk/stbeta/debug/*armeabi-v7a*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartTube-AN-Music-Lab-${{ github.run_number }}-all
           path: smarttubetv/build/outputs/apk/stbeta/debug/*.apk
           if-no-files-found: error

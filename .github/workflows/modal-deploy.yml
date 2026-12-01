@@ -26,12 +26,15 @@ jobs:
       - name: Store the access key on Modal
         run: modal secret create antv-lab-key LAB_KEY="$LAB_KEY" --force
       - name: Deploy
-        run: modal deploy server/modal_app.py | tee deploy.log
+        run: |
+          set -o pipefail
+          modal deploy server/modal_app.py | tee deploy.log
       - name: Speed test (cold, then warm)
         run: |
           URL=$(grep -oE 'https://[^ ]*remove-music[^ ]*modal\.run' deploy.log | head -1)
           echo "endpoint: $URL"
-          sudo apt-get -qq install -y ffmpeg >/dev/null
+          test -n "$URL"
+          sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
           ffmpeg -v error -f lavfi -i "sine=f=220:d=${{ inputs.test_seconds }}" -f lavfi -i "anoisesrc=d=${{ inputs.test_seconds }}:a=0.05" \
             -filter_complex amix=inputs=2 -ac 2 -c:a libopus -b:a 64k clip.webm
           ls -l clip.webm

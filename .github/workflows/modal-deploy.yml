@@ -31,7 +31,7 @@ jobs:
           COLUMNS=400 modal deploy server/modal_app.py | tee deploy.log
       - name: Speed test (cold, then warm)
         run: |
-          URL=$(grep -oE 'https://[^ ]*remove-music[^ ]*modal\.run' deploy.log | head -1)
+          export URL=$(grep -oE 'https://[^ ]*remove-music[^ ]*modal\.run' deploy.log | head -1)
           echo "endpoint: $URL"
           test -n "$URL"
           sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
@@ -43,4 +43,16 @@ jobs:
               -H "X-Key: $LAB_KEY" --data-binary @clip.webm "$URL"
             grep -i x-timing h.txt || true
           done
+          echo "TV format (12 s mono ADPCM at 24 kHz):"
+          python - <<'PY'
+          import audioop, math, os, time, urllib.request
+          pcm = b"".join(int(8000 * math.sin(2 * math.pi * 220 * i / 24000)).to_bytes(2, "little", signed=True) for i in range(24000 * 12))
+          body = audioop.lin2adpcm(pcm, 2, None)[0]
+          for run in range(3):
+              req = urllib.request.Request(os.environ["URL"] + "?fmt=adpcm&rate=24000", data=body, headers={"X-Key": os.environ["LAB_KEY"]})
+              t = time.time()
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  out = r.read()
+                  print(f"adpcm: HTTP {r.status} {time.time() - t:.2f}s sent={len(body)}B got={len(out)}B same_length={len(out) == len(body)} {r.headers.get('X-Timing')}")
+          PY
           echo "without key:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" --data-binary @clip.webm "$URL"

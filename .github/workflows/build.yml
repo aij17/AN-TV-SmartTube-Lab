@@ -53,6 +53,14 @@ jobs:
             echo "::warning::No lab key secrets: signing with a throwaway debug key. Uninstall the previous lab build before installing this one."
           fi
 
+      - name: Remove-music server address and key
+        env:
+          LAB_KEY: ${{ secrets.LAB_KEY }}
+        run: |
+          if [ -z "$LAB_KEY" ]; then echo "::warning::No LAB_KEY secret: the remove-music toggle will keep the original audio."; exit 0; fi
+          mkdir -p common/src/main/assets/musiclab
+          printf 'url=https://aij17--antv-remove-music-separator-remove-music.us-east.modal.run\nkey=%s\n' "$LAB_KEY" > common/src/main/assets/musiclab/remote.properties
+
       - name: Build
         run: ./gradlew :smarttubetv:assembleStbetaDebug --no-daemon --max-workers=2 --stacktrace
 

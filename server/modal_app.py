@@ -1,9 +1,12 @@
 """Remove-music server on Modal: POST compressed audio, get back the voice track (Demucs "vocals" stem) as Ogg/Opus.
 
-POST /  headers: X-Key: <LAB_KEY>   body: any audio ffmpeg reads (webm/opus, m4a/aac, mp3, wav)
-        query:   model=htdemucs (default) | htdemucs_ft
-returns audio/ogg (Opus 96 kbps, 48 kHz stereo) of the same length as the input.
+POST /  headers: X-Key: <LAB_KEY>
+  default:          body is any audio ffmpeg reads; returns audio/ogg (Opus 96 kbps) of the same length.
+  ?fmt=adpcm&rate=R: body is mono IMA ADPCM (Python audioop layout) at R Hz; returns the voice in the same
+                    format, same sample count. This is what the TV app sends: about 96 kbps each way, no codec delay.
+  query model=htdemucs (default) | htdemucs_ft
 """
+import audioop
 import os
 import subprocess
 import tempfile
@@ -73,6 +76,34 @@ class Separator:
         t3 = time.perf_counter()
         return enc, {"seconds": round(seconds, 2), "decode": round(t1 - t0, 2), "separate": round(t2 - t1, 2), "encode": round(t3 - t2, 2)}
 
+    def separate_adpcm(self, raw: bytes, rate: int, model: str) -> tuple[bytes, dict]:
+        import numpy as np
+        import torchaudio.functional as AF
+        from demucs.apply import apply_model
+        torch = self.torch
+        m = self.models[model]
+        t0 = time.perf_counter()
+        pcm = audioop.adpcm2lin(raw, 2, None)[0]
+        n = len(pcm) // 2
+        x = torch.from_numpy(np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768).to("cuda")
+        x = AF.resample(x, rate, m.samplerate)
+        x = torch.stack([x, x])
+        t1 = time.perf_counter()
+        ref = x.mean(0)
+        mean, std = ref.mean(), ref.std() + 1e-8
+        with torch.no_grad():
+            out = apply_model(m, ((x - mean) / std)[None], shifts=0, split=True, overlap=0.1, progress=False)[0]
+        voice = (out[m.sources.index("vocals")] * std + mean).mean(0)
+        voice = AF.resample(voice, m.samplerate, rate)
+        voice = torch.nn.functional.pad(voice, (0, max(0, n - voice.shape[0])))[:n]
+        t2 = time.perf_counter()
+        ints = (voice.clamp(-1, 32767 / 32768) * 32768).round().to(torch.int16).cpu().numpy()
+        if len(ints) % 2:
+            ints = np.append(ints, np.int16(0))
+        enc = audioop.lin2adpcm(ints.tobytes(), 2, None)[0]
+        t3 = time.perf_counter()
+        return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t2 - t1, 2), "encode": round(t3 - t2, 2)}
+
     @modal.fastapi_endpoint(method="POST")
     async def remove_music(self, request: Request):
         if request.headers.get("x-key") != os.environ["LAB_KEY"]:
@@ -83,6 +114,16 @@ class Separator:
         raw = await request.body()
         if not raw or len(raw) > 30 * 1024 * 1024:
             return Response(status_code=413)
+        if request.query_params.get("fmt") == "adpcm":
+            try:
+                rate = int(request.query_params.get("rate", "24000"))
+            except ValueError:
+                return Response(status_code=400, content="bad rate")
+            if not 8000 <= rate <= 48000:
+                return Response(status_code=400, content="bad rate")
+            audio, timing = self.separate_adpcm(raw, rate, model)
+            return Response(content=audio, media_type="application/octet-stream",
+                            headers={"X-Timing": ",".join(f"{k}={v}" for k, v in timing.items())})
         try:
             audio, timing = self.separate(raw, model)
         except subprocess.CalledProcessError as e:

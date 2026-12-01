@@ -71,3 +71,4 @@ tmp/
 fabric.properties
 *BAK.java
 hs_err_pid*.log
+common/src/main/assets/musiclab/remote.properties

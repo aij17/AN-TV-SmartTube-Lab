@@ -17,7 +17,7 @@ import time
 import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
-VERSION = "2026-12-02.df1"
+VERSION = "2026-12-02.cheap1"
 
 
 def df_shim():
@@ -58,7 +58,7 @@ with image.imports():
     from fastapi import Request, Response
 
 
-@app.cls(gpu="L4", scaledown_window=300, timeout=300, secrets=[modal.Secret.from_name("antv-lab-key")])
+@app.cls(gpu="T4", scaledown_window=20, timeout=300, secrets=[modal.Secret.from_name("antv-lab-key")])
 @modal.concurrent(max_inputs=4)
 class Separator:
     @modal.enter()
@@ -162,9 +162,8 @@ class Separator:
     async def remove_music(self, request: Request):
         if request.headers.get("x-key") != os.environ["LAB_KEY"]:
             return Response(status_code=403)
-        model = request.query_params.get("model", "htdemucs")
-        if model not in MODELS:
-            return Response(status_code=400, content="unknown model")
+        # Cost: htdemucs only (htdemucs_ft takes 4x the GPU time); DeepFilterNet cleans what it leaves behind.
+        model = "htdemucs"
         raw = await request.body()
         if not raw or len(raw) > 30 * 1024 * 1024:
             return Response(status_code=413)

@@ -178,21 +178,28 @@ public final class RemoteEngine {
     }
 
     private Reply post(byte[] body, int wireRate, boolean opus) throws IOException {
+        try {
+            return post(body, wireRate, opus, 12000);
+        } catch (java.net.SocketTimeoutException e) {
+            Log.w(TAG, "no answer in 12 s, trying once more");   // a lost request on a weak line: ask again, fast
+            return post(body, wireRate, opus, 12000);
+        }
+    }
+
+    private Reply post(byte[] body, int wireRate, boolean opus, int readTimeout) throws IOException {
         HttpURLConnection http = (HttpURLConnection) new URL(url + "?fmt=adpcm&model=" + MODEL + "&rate=" + wireRate + (opus ? "&out=opus" : "")).openConnection();
         try {
             http.setConnectTimeout(8000);
-            http.setReadTimeout(25000);   // a sleeping server needs a few seconds to wake; the player has its own deadline
+            http.setReadTimeout(readTimeout);   // a sleeping server needs a few seconds to wake; the player has its own deadline
             http.setDoOutput(true);
             http.setRequestMethod("POST");
             http.setRequestProperty("X-Key", key);
+            http.setRequestProperty("Connection", "close");
             http.setRequestProperty("Content-Type", "application/octet-stream");
             http.setFixedLengthStreamingMode(body.length);
             try (OutputStream o = http.getOutputStream()) { o.write(body); }
             int code = http.getResponseCode();
-            if (code != 200) {
-                http.disconnect();
-                throw new IOException("server answered " + code);
-            }
+            if (code != 200) throw new IOException("server answered " + code);
             String timing = http.getHeaderField("X-Timing");
             if (timing != null) Log.i(TAG, "server " + timing);
             String music = http.getHeaderField("X-Music");
@@ -203,8 +210,9 @@ public final class RemoteEngine {
                 return new Reply(b.toByteArray(), music == null ? null : "1".equals(music.trim()));
             }
         } finally {
-            // No disconnect(): the stream is read to the end and closed, so the connection goes back to the pool and the
-            // next window skips a new TLS handshake (several round trips on a far, slow line).
+            // A fresh connection every time: the server sleeps between windows and drops idle connections, and a reused
+            // dead one hung a request until the read timeout.
+            http.disconnect();
         }
     }
 

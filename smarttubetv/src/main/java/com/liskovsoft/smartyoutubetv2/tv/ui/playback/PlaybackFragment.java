@@ -479,7 +479,9 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
 
     private void createPlayer() {
         // Use default or pass your bandwidthMeter here: bandwidthMeter = new DefaultBandwidthMeter.Builder(getContext()).build()
-        DefaultTrackSelector trackSelector = new RestoreTrackSelector(new AdaptiveTrackSelection.Factory());
+        DefaultTrackSelector trackSelector = new RestoreTrackSelector(com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.isLab(getContext())
+                ? com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabNet.adaptiveFactory(getContext())
+                : new AdaptiveTrackSelection.Factory());
         mExoPlayerController.setTrackSelector(trackSelector);
 
         DefaultRenderersFactory renderersFactory = new CustomOverridesRenderersFactory(getContext());

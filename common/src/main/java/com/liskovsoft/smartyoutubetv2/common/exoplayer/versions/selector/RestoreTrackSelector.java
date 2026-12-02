@@ -120,6 +120,39 @@ public class RestoreTrackSelector extends DefaultTrackSelector {
     //    invalidate();
     //}
 
+    /**
+     * AN TV lab: one adaptive set of up to 1080p in the lightest codec the TV decodes well. AV1 is left out (on a TV
+     * it is often decoded in software and drops frames); VP9 is preferred, then AVC.
+     */
+    @Nullable
+    private static Definition labAdaptiveVideo(TrackGroupArray groups, int[][] formatSupports) {
+        Definition best = null;
+        int bestScore = -1;
+        for (int g = 0; g < groups.length; g++) {
+            com.google.android.exoplayer2.source.TrackGroup group = groups.get(g);
+            int[] ranks = new int[group.length];
+            int rank = -1;
+            for (int t = 0; t < group.length; t++) {
+                com.google.android.exoplayer2.Format f = group.getFormat(t);
+                String mime = f.sampleMimeType != null ? f.sampleMimeType : "";
+                ranks[t] = mime.contains("vp9") ? 2 : mime.contains("avc") ? 1 : -1;
+                if (ranks[t] < 0 || f.height > 1080 || !isSupported(formatSupports[g][t], false)) ranks[t] = -1;
+                rank = Math.max(rank, ranks[t]);
+            }
+            java.util.List<Integer> picked = new java.util.ArrayList<>(); // one codec per set: ExoPlayer adapts within a codec
+            for (int t = 0; t < group.length; t++) if (rank >= 0 && ranks[t] == rank) picked.add(t);
+            if (picked.isEmpty()) continue;
+            int score = rank * 1000 + picked.size();
+            if (score > bestScore) {
+                int[] tracks = new int[picked.size()];
+                for (int i = 0; i < tracks.length; i++) tracks[i] = picked.get(i);
+                best = new Definition(group, tracks);
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
     // Exo 2.10 and up
     @Nullable
     @Override
@@ -127,8 +160,11 @@ public class RestoreTrackSelector extends DefaultTrackSelector {
                                               Parameters params, boolean enableAdaptiveTrackSelection) throws ExoPlaybackException {
         if (com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.sAutoVideo) {
             // AN TV lab: adaptive video. ExoPlayer moves between qualities with the measured speed of the line, up to 1080p.
-            Parameters auto = params.buildUpon().setMaxVideoSize(1920, 1080).build();
-            Definition definition = super.selectVideoTrack(groups, formatSupports, mixedMimeTypeAdaptationSupports, auto, true);
+            Definition definition = labAdaptiveVideo(groups, formatSupports);
+            if (definition == null) {
+                Parameters auto = params.buildUpon().setMaxVideoSize(1920, 1080).build();
+                definition = super.selectVideoTrack(groups, formatSupports, mixedMimeTypeAdaptationSupports, auto, true);
+            }
             // Not reported to the app's selector: it would pin the first track as a fixed override and end the adaptation.
             Log.d(TAG, "selectVideoTrack: lab adaptive video, tracks=" + (definition != null ? definition.tracks.length : 0));
             return definition;

@@ -54,5 +54,12 @@ jobs:
               with urllib.request.urlopen(req, timeout=60) as r:
                   out = r.read()
                   print(f"adpcm: HTTP {r.status} {time.time() - t:.2f}s sent={len(body)}B got={len(out)}B same_length={len(out) == len(body)} {r.headers.get('X-Timing')}")
+          req = urllib.request.Request(os.environ["URL"] + "?fmt=adpcm&rate=24000&out=opus", data=body, headers={"X-Key": os.environ["LAB_KEY"]})
+          t = time.time()
+          with urllib.request.urlopen(req, timeout=60) as r:
+              out = r.read()
+          open("voice.ogg", "wb").write(out)
+          print(f"opus: {time.time() - t:.2f}s got={len(out)}B starts_with_OggS={out[:4] == b'OggS'}")
           PY
+          ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -show_entries format=duration -of compact voice.ogg || true
           echo "without key:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" --data-binary @clip.webm "$URL"

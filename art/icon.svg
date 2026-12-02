@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
+  <rect width="320" height="320" rx="68" fill="#0F0F0F"/>
+  <rect x="58" y="46" width="204" height="144" rx="40" fill="#E5221B"/>
+  <path d="M138 84 L138 152 L196 118 Z" fill="#FFFFFF"/>
+  <text x="160" y="268" text-anchor="middle" font-family="DejaVu Sans" font-weight="bold" font-size="54" fill="#FFFFFF">AN Tube</text>
+</svg>

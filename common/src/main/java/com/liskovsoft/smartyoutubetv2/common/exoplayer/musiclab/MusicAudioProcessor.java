@@ -30,12 +30,20 @@ import java.util.concurrent.TimeUnit;
  * Playback never waits forever: if the window due next has no answer in time (25 s before the server has answered
  * once, 15 s right after a start or seek, 8 s mid-play) it plays with its original sound and its late answer is dropped.
  * Clean sound leaves in 10 ms pieces, so the sink keeps feeding input and requests run up to ~30 s ahead.
+ *
+ * Cost: the server is paid for every second it is awake, so windows are long (20 s) and voice-only sound is not sent at
+ * all. When two answers in a row say "no music" the player plays the original sound and sends only a short probe every
+ * minute; music in a probe switches removal back on. After five quiet probes it stops probing until the next seek.
  */
 public final class MusicAudioProcessor implements AudioProcessor {
     private static final String TAG = "ANTV-Remote";
     /** Window and hop lengths (ms) for the 1st, 2nd and every later window after a start or seek. */
-    private static final int[] WINDOW_MS = {3000, 6000, 10000}, HOP_MS = {2000, 5000, 8000};
-    private static final int AHEAD_MS = 34000;   // input held beyond the next sound to play
+    private static final int[] WINDOW_MS = {3000, 10000, 20000}, HOP_MS = {2000, 9000, 18000};
+    private static final int AHEAD_MS = 30000;   // input held beyond the next sound to play
+    /** Voice-only mode: original sound in short pieces, and a short probe to the server now and then. */
+    private static final int QUIET_WINDOW_MS = 3000, QUIET_HOP_MS = 2000, PROBE_WINDOW_MS = 6000, PROBE_HOP_MS = 5000;
+    private static final int QUIET_ANSWERS = 2, PROBES = 5;
+    private static final long PROBE_EVERY_MS = 60000;
     private static final int IN_FLIGHT = 2, READY_WINDOWS = 3, SLICE_MS = 10;
     private static final long DEADLINE_MS = 8000, SEEK_DEADLINE_MS = 15000, FIRST_DEADLINE_MS = 25000;
 
@@ -51,7 +59,10 @@ public final class MusicAudioProcessor implements AudioProcessor {
     private static final class Window {
         final long start;
         final int length, hop, index;
-        Window(long start, int length, int hop, int index) { this.start = start; this.length = length; this.hop = hop; this.index = index; }
+        final boolean probe;
+        Window(long start, int length, int hop, int index, boolean probe) {
+            this.start = start; this.length = length; this.hop = hop; this.index = index; this.probe = probe;
+        }
     }
 
     private int rate, channels, pendingRate, pendingChannels, pendingEncoding, generation;
@@ -60,12 +71,16 @@ public final class MusicAudioProcessor implements AudioProcessor {
     private long base;                // position of pending[0] = the next sample to play
     private long nextStart;           // where the next window starts
     private int nextIndex;            // windows scheduled since the flush
+    private int sizeIndex;            // picks the window length: short right after a start, a seek or music coming back
     private int inFlight;
     private final ArrayDeque<Window> sent = new ArrayDeque<>();      // scheduled and not played yet, in order
     private final Map<Long, float[]> answers = new HashMap<>();      // answers that arrived, by window start
     private float[] previousTail;
     private boolean ended, active, primed, warned, anyProcessed, playedSinceFlush;
     private long waitingSince;
+    private boolean quiet;            // voice only: play the original, probe now and then
+    private int quietAnswers, probesLeft;
+    private long lastProbeAt;
     private final ArrayDeque<ByteBuffer> ready = new ArrayDeque<>();
 
     public MusicAudioProcessor(Context c) { context = c.getApplicationContext(); }
@@ -76,8 +91,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
         pendingChannels = channelCount;
         pendingEncoding = encoding;
         active = encoding == C.ENCODING_PCM_16BIT && channelCount >= 1 && channelCount <= 2 && sampleRate >= 16000 && sampleRate <= 96000;
-        if (active) RemoteEngine.warmUp(context);
-        else notice("صيغة الصوت غير مدعومة في التجربة؛ سيبقى الصوت الأصلي");
+        if (!active) notice("صيغة الصوت غير مدعومة في التجربة؛ سيبقى الصوت الأصلي");
         return changed;
     }
 
@@ -127,6 +141,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
         base = 0;
         nextStart = 0;
         nextIndex = 0;
+        sizeIndex = 0;
         inFlight = 0;
         sent.clear();
         answers.clear();
@@ -136,6 +151,8 @@ public final class MusicAudioProcessor implements AudioProcessor {
         primed = false;
         playedSinceFlush = false;
         waitingSince = 0;
+        quiet = false;
+        quietAnswers = 0;
         if (pendingRate > 0 && pendingChannels > 0) {
             rate = pendingRate;
             channels = pendingChannels;
@@ -204,37 +221,56 @@ public final class MusicAudioProcessor implements AudioProcessor {
 
     private synchronized void schedule() {
         while (inFlight < IN_FLIGHT && ready.size() < READY_WINDOWS && used > 0) {
-            int k = Math.min(nextIndex, WINDOW_MS.length - 1);
-            int w = samples(WINDOW_MS[k]), h = samples(HOP_MS[k]);
+            boolean probe = false;
+            int w, h;
+            if (quiet) {
+                long now = SystemClock.elapsedRealtime();
+                probe = probesLeft > 0 && now - lastProbeAt >= PROBE_EVERY_MS;
+                w = samples(probe ? PROBE_WINDOW_MS : QUIET_WINDOW_MS);
+                h = samples(probe ? PROBE_HOP_MS : QUIET_HOP_MS);
+            } else {
+                int k = Math.min(sizeIndex++, WINDOW_MS.length - 1);
+                w = samples(WINDOW_MS[k]);
+                h = samples(HOP_MS[k]);
+            }
             int rel = (int) (nextStart - base);
             if (rel < 0 || rel >= used) return;                       // nothing new to send yet
             if (used < rel + w && !ended) return;                     // wait for a full window
-            final Window win = new Window(nextStart, w, h, nextIndex);
+            final Window win = new Window(nextStart, w, h, nextIndex, probe);
             final float[] input = Arrays.copyOfRange(pending, rel, Math.min(used, rel + w));
-            final int token = generation, ch = channels, sr = rate;
-            final boolean align = nextIndex == 0;                     // measure the reply offset once per start/seek
             sent.addLast(win);
             nextStart += h;
             nextIndex++;
+            if (quiet && !probe) {                                    // voice only: nothing to remove, nothing to pay
+                answers.put(win.start, input);
+                drain();
+                continue;
+            }
+            if (probe) lastProbeAt = SystemClock.elapsedRealtime();
+            final int token = generation, ch = channels, sr = rate;
+            final boolean align = win.index == 0;                     // measure the reply offset once per start/seek
             inFlight++;
             worker.execute(() -> {
-                float[] clean = null;
+                RemoteEngine.Answer answer = null;
                 Exception error = null;
                 try {
                     RemoteEngine e = engine;
                     if (e == null) engine = e = new RemoteEngine(context);
                     long t0 = System.nanoTime();
-                    clean = e.process(input, ch, sr, align);
-                    Log.i(TAG, "window " + win.index + " ms=" + (System.nanoTime() - t0) / 1000000);
+                    answer = e.process(input, ch, sr, align);
+                    Log.i(TAG, "window " + win.index + (win.probe ? " (probe)" : "") + " ms=" + (System.nanoTime() - t0) / 1000000);
                 } catch (Exception | OutOfMemoryError e) {
                     error = e instanceof Exception ? (Exception) e : new Exception(e);
                 }
                 synchronized (MusicAudioProcessor.this) {
                     if (token != generation) return;                  // a seek happened: its counters were reset
                     inFlight--;
+                    if (answer != null) heard(answer.music, win);
                     if (sent.contains(win)) {                         // not already played with its original sound
-                        if (clean != null) {
+                        float[] clean;
+                        if (answer != null) {
                             anyProcessed = true;
+                            clean = answer.voice;
                         } else {
                             Log.e(TAG, "Keeping original audio for window " + win.index, error);
                             if (!warned) {
@@ -249,6 +285,28 @@ public final class MusicAudioProcessor implements AudioProcessor {
                     schedule();
                 }
             });
+        }
+    }
+
+    /** Switches between removing music and playing the original, from what the server heard in a window. */
+    private void heard(Boolean music, Window win) {
+        if (music == null) return;                                    // an older server that does not say
+        if (music) {
+            quietAnswers = 0;
+            if (quiet) {
+                quiet = false;
+                sizeIndex = 1;                                        // a 10 s window first, so it is back in time
+                Log.i(TAG, "music again at window " + win.index + ": removing");
+            }
+        } else if (!quiet) {
+            if (++quietAnswers >= QUIET_ANSWERS) {
+                quiet = true;
+                probesLeft = PROBES;
+                lastProbeAt = SystemClock.elapsedRealtime();
+                Log.i(TAG, "no music in " + quietAnswers + " windows: original sound, probing every minute");
+            }
+        } else if (win.probe && --probesLeft == 0) {
+            Log.i(TAG, "no music in " + PROBES + " probes: no more probes until a seek");
         }
     }
 

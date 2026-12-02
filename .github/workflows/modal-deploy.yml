@@ -89,6 +89,21 @@ jobs:
                   print(f"post={post}: got={len(o2)}B headers={dict(r2.headers)}")
           print(f"opus+ft+df: {time.time() - t:.2f}s got={len(out)}B starts_with_OggS={out[:4] == b'OggS'} {r.headers.get('X-Timing')}")
           PY
+          echo "Music detector: speech only, then speech with a tune under it (TV format)"
+          sudo apt-get -qq install -y espeak-ng >/dev/null
+          espeak-ng -v ar -s 140 -w speech.wav "بسم الله الرحمن الرحيم. هذا اختبار لصوت الكلام بدون موسيقى، نقرأ جملة طويلة حتى نملأ عشر ثوان من الكلام الواضح بدون أي آلة."
+          ffmpeg -v error -y -i speech.wav -af apad=whole_dur=12 -ac 1 -ar 16000 -f s16le speech.raw
+          ffmpeg -v error -y -i speech.wav -f lavfi -i "sine=f=330:d=12,volume=0.25" -filter_complex "[0]apad=whole_dur=12[a];[a][1]amix=inputs=2:duration=first" -ac 1 -ar 16000 -f s16le mixed.raw
+          python - <<'PY'
+          import audioop, os, urllib.request
+          for name in ("speech", "mixed"):
+              pcm = open(name + ".raw", "rb").read()
+              body = audioop.lin2adpcm(pcm[: len(pcm) // 4 * 4], 2, None)[0]
+              req = urllib.request.Request(os.environ["URL"] + "?fmt=adpcm&rate=16000&out=opus", data=body, headers={"X-Key": os.environ["LAB_KEY"]})
+              with urllib.request.urlopen(req, timeout=120) as r:
+                  r.read()
+                  print(f"{name}: music={r.headers.get('X-Music')} {r.headers.get('X-Timing')}")
+          PY
           ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -show_entries format=duration -of compact voice.ogg || true
           echo "without key:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" --data-binary @clip.webm "$URL"
 

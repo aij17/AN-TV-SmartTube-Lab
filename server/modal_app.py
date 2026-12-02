@@ -18,7 +18,7 @@ import time
 import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
-VERSION = "2026-12-02.cheap2"
+VERSION = "2026-12-02.cheap3"
 # Above this share of non-voice energy a window counts as having music (the TV stops sending when it finds none).
 MUSIC_FOUND = 0.12
 # Voice loudness after separation: speech is brought up to about -20 dBFS (at most +12 dB), peaks soft-limited.
@@ -64,31 +64,33 @@ with image.imports():
 
 
 # Cost: the container sleeps 2 s after the last request (Modal bills every second it is up) and restarts from a memory
-# snapshot, so a restart costs a few seconds instead of ~13. At most two containers, so a leaked key cannot run up a bill.
+# snapshot taken with the models already on the GPU and warmed up, so a restart costs a few seconds instead of ~13.
+# At most two containers, so a leaked key cannot run up a bill.
 @app.cls(gpu="T4", scaledown_window=2, max_containers=2, timeout=300, enable_memory_snapshot=True,
-         secrets=[modal.Secret.from_name("antv-lab-key")])
+         experimental_options={"enable_gpu_snapshot": True}, secrets=[modal.Secret.from_name("antv-lab-key")])
 @modal.concurrent(max_inputs=4)
 class Separator:
     @modal.enter(snap=True)
     def load(self):
-        """Runs once before the snapshot (no GPU here): imports and the Demucs weights in memory."""
+        """Runs once before the snapshot: models on the GPU, one pass through each so its kernels are ready."""
         import torch
+        from demucs.apply import apply_model
         from demucs.pretrained import get_model
         self.torch = torch
         self.models = {}
         for name in MODELS:
             m = get_model(name)
             m.eval()
-            self.models[name] = m
-
-    @modal.enter(snap=False)
-    def to_gpu(self):
-        for m in self.models.values():
             m.to("cuda")
+            self.models[name] = m
         df_shim()  # torchaudio 2.x moved a class DeepFilterNet 0.5.6 imports
         from df.enhance import enhance, init_df
         self.df_model, self.df_state, _ = init_df()
         self.df_enhance = enhance
+        with torch.no_grad():
+            m = self.models["htdemucs"]
+            apply_model(m, torch.randn(1, 2, m.samplerate * 10, device="cuda") * 0.1, shifts=0, split=True, overlap=0.1, progress=False)
+        self.speech_only(torch.randn(48000) * 0.1)
 
     def louder(self, voice):
         """Brings quiet speech up (gain from the voiced parts only, capped) and soft-limits the peaks."""

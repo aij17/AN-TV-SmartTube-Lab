@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write   # the build on main replaces the APK in the "an-tube" release
+  contents: read
 
 jobs:
   build:
@@ -63,14 +63,6 @@ jobs:
             echo "No lab key secrets: signing with the cached debug key."
           fi
 
-      - name: Remove-music server address and key
-        env:
-          LAB_KEY: ${{ secrets.LAB_KEY }}
-        run: |
-          if [ -z "$LAB_KEY" ]; then echo "::warning::No LAB_KEY secret: the remove-music toggle will keep the original audio."; exit 0; fi
-          mkdir -p common/src/main/assets/musiclab
-          printf 'url=https://aij17--antv-remove-music-separator-remove-music.us-east.modal.run\nkey=%s\n' "$LAB_KEY" > common/src/main/assets/musiclab/remote.properties
-
       # AN Tube icon, banner and logos are drawn as SVG in art/ and turned into the PNGs the app uses.
       - name: AN Tube icons
         run: |
@@ -109,14 +101,3 @@ jobs:
           path: smarttubetv/build/outputs/apk/stbeta/release/*.apk
           if-no-files-found: error
 
-      # A fixed link for Downloader on the TV: each build on main replaces AN-Tube.apk (armeabi-v7a, runs on 64-bit TVs too).
-      - name: Publish to the AN Tube release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp "$(ls smarttubetv/build/outputs/apk/stbeta/release/*armeabi-v7a*.apk | head -1)" AN-Tube.apk
-          notes="AN Tube (تجربة إزالة الموسيقى) - بناء رقم ${{ github.run_number }} من ${GITHUB_SHA::7}. الرابط الثابت: https://github.com/${{ github.repository }}/releases/download/an-tube/AN-Tube.apk"
-          gh release view an-tube >/dev/null 2>&1 || gh release create an-tube --prerelease --title "AN Tube" --notes "$notes"
-          gh release upload an-tube AN-Tube.apk --clobber
-          gh release edit an-tube --notes "$notes"

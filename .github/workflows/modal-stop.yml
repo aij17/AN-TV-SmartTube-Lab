@@ -1,0 +1,17 @@
+name: Stop the remove-music server
+
+# Stops the Modal app so its endpoint stops answering (and stops costing anything). Deploy it again with modal-deploy.yml.
+on:
+  workflow_dispatch:
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - run: pip install -q modal
+      - run: modal app stop antv-remove-music
+      - run: modal app list

@@ -163,7 +163,10 @@ public final class RemoteEngine {
             http.setFixedLengthStreamingMode(body.length);
             try (OutputStream o = http.getOutputStream()) { o.write(body); }
             int code = http.getResponseCode();
-            if (code != 200) throw new IOException("server answered " + code);
+            if (code != 200) {
+                http.disconnect();
+                throw new IOException("server answered " + code);
+            }
             String timing = http.getHeaderField("X-Timing");
             if (timing != null) Log.i(TAG, "server " + timing);
             String music = http.getHeaderField("X-Music");
@@ -174,7 +177,8 @@ public final class RemoteEngine {
                 return new Reply(b.toByteArray(), music == null ? null : "1".equals(music.trim()));
             }
         } finally {
-            http.disconnect();
+            // No disconnect(): the stream is read to the end and closed, so the connection goes back to the pool and the
+            // next window skips a new TLS handshake (several round trips on a far, slow line).
         }
     }
 

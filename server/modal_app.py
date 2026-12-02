@@ -18,7 +18,7 @@ import time
 import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
-VERSION = "2026-12-02.cheap5"
+VERSION = "2026-12-02.cheap6"
 # Above this share of non-voice energy a window counts as having music (the TV stops sending when it finds none).
 MUSIC_FOUND = 0.04   # tests: speech 0.01, speech in a noisy room 0.011, faint whistle 0.094, tune 0.186
 # Voice loudness after separation: speech is brought up to about -20 dBFS (at most +12 dB), peaks soft-limited.
@@ -182,13 +182,14 @@ class Separator:
         voice48 = self.louder(voice48)
         t_post = time.perf_counter()
         if out_fmt == "opus":
-            # 48 kHz mono Opus, 48 kbps: cleaner than ADPCM at half the size. The decoder drops the pre-skip, so
+            # 120 ms packets: a TV's MediaCodec pays per packet, so 6x fewer packets decode several times faster.
+            # 48 kHz mono Opus: cleaner than ADPCM at half the size. The decoder drops the pre-skip, so
             # sample 0 still lines up with the window's first sample.
             v48 = voice48.clamp(-1, 1).cpu().numpy().astype(np.float32)
             t2 = time.perf_counter()
             enc = subprocess.run(
                 ["ffmpeg", "-v", "error", "-f", "f32le", "-ac", "1", "-ar", "48000", "-i", "-",
-                 "-c:a", "libopus", "-b:a", "64k", "-application", "audio", "-frame_duration", "20", "-f", "ogg", "-"],
+                 "-c:a", "libopus", "-b:a", "64k", "-application", "audio", "-frame_duration", "120", "-f", "ogg", "-"],
                 input=v48.tobytes(), check=True, capture_output=True).stdout
             t3 = time.perf_counter()
             return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t_sep - t1, 2),

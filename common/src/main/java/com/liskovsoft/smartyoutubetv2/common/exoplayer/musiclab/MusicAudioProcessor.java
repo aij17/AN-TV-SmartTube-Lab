@@ -229,7 +229,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
                 w = samples(probe ? PROBE_WINDOW_MS : QUIET_WINDOW_MS);
                 h = samples(probe ? PROBE_HOP_MS : QUIET_HOP_MS);
             } else {
-                int k = Math.min(sizeIndex++, WINDOW_MS.length - 1);
+                int k = Math.min(sizeIndex, WINDOW_MS.length - 1);   // advanced only once the window is really sent
                 w = samples(WINDOW_MS[k]);
                 h = samples(HOP_MS[k]);
             }
@@ -241,6 +241,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
             sent.addLast(win);
             nextStart += h;
             nextIndex++;
+            if (!quiet) sizeIndex++;
             if (quiet && !probe) {                                    // voice only: nothing to remove, nothing to pay
                 answers.put(win.start, input);
                 drain();

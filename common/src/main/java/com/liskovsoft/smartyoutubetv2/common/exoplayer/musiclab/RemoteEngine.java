@@ -82,6 +82,7 @@ public final class RemoteEngine {
             if (v.length < small) throw new IOException("short reply: " + v.length + " < " + small);
             voice = resample(v, rate / (float) FACTOR, rate, frames, (FACTOR - 1) / 2f);
         }
+        long t2 = System.nanoTime();
         int lag = sLag;
         if (align) sLag = lag = lag(mono, voice, rate);
         float[] out = new float[original.length];
@@ -92,7 +93,7 @@ public final class RemoteEngine {
             for (int c = 0; c < channels; c++) out[i * channels + c] = v;
         }
         Log.i(TAG, "seconds=" + (frames / (float) rate) + " sent=" + down.length / 2 + "B got=" + reply.length + "B "
-                + (opus ? "opus" : "adpcm") + " lag=" + lag + " music=" + answer.music + " round_trip_ms=" + (t1 - t0) / 1000000);
+                + (opus ? "opus" : "adpcm") + " lag=" + lag + " music=" + answer.music + " round_trip_ms=" + (t1 - t0) / 1000000 + " decode_ms=" + (t2 - t1) / 1000000);
         return new Answer(out, answer.music);
     }
 

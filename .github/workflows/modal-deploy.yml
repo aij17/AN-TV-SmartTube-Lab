@@ -94,9 +94,11 @@ jobs:
           espeak-ng -v ar -s 140 -w speech.wav "بسم الله الرحمن الرحيم. هذا اختبار لصوت الكلام بدون موسيقى، نقرأ جملة طويلة حتى نملأ عشر ثوان من الكلام الواضح بدون أي آلة."
           ffmpeg -v error -y -i speech.wav -af apad=whole_dur=12 -ac 1 -ar 16000 -f s16le speech.raw
           ffmpeg -v error -y -i speech.wav -f lavfi -i "sine=f=330:d=12,volume=0.25" -filter_complex "[0]apad=whole_dur=12[a];[a][1]amix=inputs=2:duration=first" -ac 1 -ar 16000 -f s16le mixed.raw
+          ffmpeg -v error -y -i speech.wav -f lavfi -i "sine=f=880:d=12,volume=0.15" -filter_complex "[0]apad=whole_dur=12[a];[a][1]amix=inputs=2:duration=first" -ac 1 -ar 16000 -f s16le whistle.raw
+          ffmpeg -v error -y -f lavfi -i "anoisesrc=d=12:a=0.01" -i speech.wav -filter_complex "[1]apad=whole_dur=12[a];[a][0]amix=inputs=2:duration=first" -ac 1 -ar 16000 -f s16le room.raw
           python - <<'PY'
           import audioop, os, urllib.request
-          for name in ("speech", "mixed"):
+          for name in ("speech", "room", "mixed", "whistle"):
               pcm = open(name + ".raw", "rb").read()
               body = audioop.lin2adpcm(pcm[: len(pcm) // 4 * 4], 2, None)[0]
               req = urllib.request.Request(os.environ["URL"] + "?fmt=adpcm&rate=16000&out=opus", data=body, headers={"X-Key": os.environ["LAB_KEY"]})

@@ -18,7 +18,7 @@ import time
 import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
-VERSION = "2026-12-02.cheap3"
+VERSION = "2026-12-02.cheap4"
 # Above this share of non-voice energy a window counts as having music (the TV stops sending when it finds none).
 MUSIC_FOUND = 0.12
 # Voice loudness after separation: speech is brought up to about -20 dBFS (at most +12 dB), peaks soft-limited.
@@ -169,6 +169,7 @@ class Separator:
             music = float(rest.pow(2).mean().sqrt() / (((x - mean) / std).pow(2).mean().sqrt() + 1e-8))
         else:
             music = 0.0
+        inst, removed = music, 0.0
         t_sep = time.perf_counter()
         voice48 = AF.resample(voice, m.samplerate, 48000)
         if post:
@@ -177,7 +178,8 @@ class Separator:
             # A flute or whistle Demucs kept as "voice" is what DeepFilterNet takes out: count it as music too.
             if mix_rms > 0.003:
                 n48 = min(before.shape[0], voice48.shape[0])
-                music = max(music, float((before[:n48] - voice48[:n48]).pow(2).mean().sqrt()) / mix_rms)
+                removed = float((before[:n48] - voice48[:n48]).pow(2).mean().sqrt()) / mix_rms
+                music = max(music, removed)
         voice48 = self.louder(voice48)
         t_post = time.perf_counter()
         if out_fmt == "opus":
@@ -191,7 +193,8 @@ class Separator:
                 input=v48.tobytes(), check=True, capture_output=True).stdout
             t3 = time.perf_counter()
             return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t_sep - t1, 2),
-                         "speech": round(t_post - t_sep, 2), "encode": round(t3 - t2, 2), "music": round(music, 3)}
+                         "speech": round(t_post - t_sep, 2), "encode": round(t3 - t2, 2), "music": round(music, 3),
+                         "inst": round(inst, 3), "removed": round(removed, 3)}
         voice = AF.resample(voice48, 48000, rate)
         voice = torch.nn.functional.pad(voice, (0, max(0, n - voice.shape[0])))[:n]
         t2 = time.perf_counter()

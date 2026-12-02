@@ -236,7 +236,15 @@ public final class MusicAudioProcessor implements AudioProcessor {
             }
             int rel = (int) (nextStart - base);
             if (rel < 0 || rel >= used) return;                       // nothing new to send yet
-            if (used < rel + w && !ended) return;                     // wait for a full window
+            if (used < rel + w && !ended) {
+                // A slow line: the sound has not loaded a full window ahead. When nothing else is coming and playback
+                // is about to stop, send what is there (at least 1.5 s) instead of waiting for the network.
+                int have = used - rel, min = samples(1500), overlap = samples(500);
+                if (inFlight > 0 || !ready.isEmpty() || have < min) return;
+                w = have - have % channels;
+                h = Math.min(h, w - overlap);
+                h -= h % channels;
+            }
             final Window win = new Window(nextStart, w, h, nextIndex, probe);
             final float[] input = Arrays.copyOfRange(pending, rel, Math.min(used, rel + w));
             sent.addLast(win);

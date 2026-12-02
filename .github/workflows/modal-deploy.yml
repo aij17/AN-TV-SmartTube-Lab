@@ -70,6 +70,11 @@ jobs:
           with urllib.request.urlopen(req, timeout=60) as r:
               out = r.read()
           open("voice.ogg", "wb").write(out)
+          for post in ("df", "none"):
+              req = urllib.request.Request(os.environ["URL"] + "?fmt=adpcm&model=htdemucs_ft&rate=16000&out=opus&post=" + post, data=body, headers={"X-Key": os.environ["LAB_KEY"]})
+              with urllib.request.urlopen(req, timeout=60) as r2:
+                  o2 = r2.read()
+                  print(f"post={post}: got={len(o2)}B headers={dict(r2.headers)}")
           print(f"opus+ft+df: {time.time() - t:.2f}s got={len(out)}B starts_with_OggS={out[:4] == b'OggS'} {r.headers.get('X-Timing')}")
           PY
           ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -show_entries format=duration -of compact voice.ogg || true

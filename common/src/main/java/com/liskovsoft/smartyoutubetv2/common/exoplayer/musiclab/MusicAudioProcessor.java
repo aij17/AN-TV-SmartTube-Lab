@@ -23,8 +23,8 @@ import java.util.concurrent.TimeUnit;
  * Remove-music audio processor. AudioTrack stays the media clock.
  *
  * The sound is cut into overlapping windows that go to the server (RemoteEngine); of each answer the first "hop" is
- * played and the rest cross-fades into the next window. Windows grow after a start or a seek (3 s, then 6 s, then
- * 10 s) so the first clean sound arrives quickly, and two requests run at once so one slow answer does not hold up
+ * played and the rest cross-fades into the next window. Windows grow after a start or a seek (6 s, then 10 s, then
+ * 20 s) so the first clean sound arrives quickly, and two requests run at once so one slow answer does not hold up
  * the next; answers are always played in order.
  *
  * Playback never waits forever: if the window due next has no answer in time (25 s before the server has answered
@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit;
 public final class MusicAudioProcessor implements AudioProcessor {
     private static final String TAG = "ANTV-Remote";
     /** Window and hop lengths (ms) for the 1st, 2nd and every later window after a start or seek. */
-    private static final int[] WINDOW_MS = {3000, 10000, 20000}, HOP_MS = {2000, 9000, 18000};
+    private static final int[] WINDOW_MS = {6000, 10000, 20000}, HOP_MS = {5000, 9000, 18000};
     private static final int AHEAD_MS = 30000;   // input held beyond the next sound to play
     /** Voice-only mode: original sound in short pieces, and a short probe to the server now and then. */
     private static final int QUIET_WINDOW_MS = 3000, QUIET_HOP_MS = 2000, PROBE_WINDOW_MS = 6000, PROBE_HOP_MS = 5000;

@@ -18,7 +18,7 @@ import time
 import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
-VERSION = "2026-12-02.cheap6"
+VERSION = "2026-12-02.cheap7"
 # Above this share of non-voice energy a window counts as having music (the TV stops sending when it finds none).
 MUSIC_FOUND = 0.04   # tests: speech 0.01, speech in a noisy room 0.011, faint whistle 0.094, tune 0.186
 # Voice loudness after separation: speech is brought up to about -20 dBFS (at most +12 dB), peaks soft-limited.
@@ -189,7 +189,7 @@ class Separator:
             t2 = time.perf_counter()
             enc = subprocess.run(
                 ["ffmpeg", "-v", "error", "-f", "f32le", "-ac", "1", "-ar", "48000", "-i", "-",
-                 "-c:a", "libopus", "-b:a", "64k", "-application", "audio", "-frame_duration", "120", "-f", "ogg", "-"],
+                 "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-frame_duration", "120", "-f", "ogg", "-"],
                 input=v48.tobytes(), check=True, capture_output=True).stdout
             t3 = time.perf_counter()
             return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t_sep - t1, 2),

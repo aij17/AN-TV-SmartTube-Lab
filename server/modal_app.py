@@ -18,9 +18,9 @@ import time
 import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
-VERSION = "2026-12-02.cheap4"
+VERSION = "2026-12-02.cheap5"
 # Above this share of non-voice energy a window counts as having music (the TV stops sending when it finds none).
-MUSIC_FOUND = 0.12
+MUSIC_FOUND = 0.04   # tests: speech 0.01, speech in a noisy room 0.011, faint whistle 0.094, tune 0.186
 # Voice loudness after separation: speech is brought up to about -20 dBFS (at most +12 dB), peaks soft-limited.
 TARGET_RMS, MAX_GAIN = 0.1, 4.0
 
@@ -175,11 +175,10 @@ class Separator:
         if post:
             before = voice48.clamp(-1, 1)
             voice48 = self.speech_only(before).to(voice48.device)
-            # A flute or whistle Demucs kept as "voice" is what DeepFilterNet takes out: count it as music too.
+            # What DeepFilterNet took out, for the log only: it is high on plain speech too, so it does not decide.
             if mix_rms > 0.003:
                 n48 = min(before.shape[0], voice48.shape[0])
                 removed = float((before[:n48] - voice48[:n48]).pow(2).mean().sqrt()) / mix_rms
-                music = max(music, removed)
         voice48 = self.louder(voice48)
         t_post = time.perf_counter()
         if out_fmt == "opus":

@@ -1,8 +1,8 @@
 name: Build lab APK
 
-# Builds the isolated lab app (com.antv.smarttube.lab, flavor stbeta, debug) and uploads the APKs as an artifact.
+# Builds the isolated lab app (com.antv.smarttube.lab, flavor stbeta, release: not debuggable, so it runs faster on a TV) and uploads the APKs as an artifact.
 # Signing: the lab key from the LAB_KEYSTORE_B64 / LAB_KEYSTORE_PASSWORD secrets when they are set, so every build updates
-# the last one in place; without them Gradle's throwaway debug key is used and each build must be installed fresh.
+# the last one in place; without them the debug key kept in the Actions cache is used, which also installs over the last build.
 # Never SmartTube's keys, never AN TV's key.
 
 on:
@@ -35,6 +35,13 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;30.0.3" "ndk;21.0.6113669" > /dev/null
 
+      # The same debug key on every run (Gradle would make a new one), so each lab build installs over the last.
+      - name: Stable debug key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: antv-lab-debug-keystore-v1
+
       - name: Lab signing key (optional)
         env:
           KEY_B64: ${{ secrets.LAB_KEYSTORE_B64 }}
@@ -50,7 +57,7 @@ jobs:
             } > keystore.properties
             echo "Signing with the lab key."
           else
-            echo "::warning::No lab key secrets: signing with a throwaway debug key. Uninstall the previous lab build before installing this one."
+            echo "No lab key secrets: signing with the cached debug key."
           fi
 
       - name: Remove-music server address and key
@@ -62,12 +69,12 @@ jobs:
           printf 'url=https://aij17--antv-remove-music-separator-remove-music.us-east.modal.run\nkey=%s\n' "$LAB_KEY" > common/src/main/assets/musiclab/remote.properties
 
       - name: Build
-        run: ./gradlew :smarttubetv:assembleStbetaDebug --no-daemon --max-workers=2 --stacktrace
+        run: ./gradlew :smarttubetv:assembleStbetaRelease --no-daemon --max-workers=2 --stacktrace
 
       - name: Check the package is the isolated one
         run: |
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
-          for apk in smarttubetv/build/outputs/apk/stbeta/debug/*.apk; do
+          for apk in smarttubetv/build/outputs/apk/stbeta/release/*.apk; do
             pkg=$("$AAPT" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
             echo "$apk -> $pkg"
             [ "$pkg" = "com.antv.smarttube.lab" ] || { echo "::error::unexpected package $pkg"; exit 1; }
@@ -77,11 +84,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: SmartTube-AN-Music-Lab-${{ github.run_number }}-armeabi-v7a
-          path: smarttubetv/build/outputs/apk/stbeta/debug/*armeabi-v7a*.apk
+          path: smarttubetv/build/outputs/apk/stbeta/release/*armeabi-v7a*.apk
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
           name: SmartTube-AN-Music-Lab-${{ github.run_number }}-all
-          path: smarttubetv/build/outputs/apk/stbeta/debug/*.apk
+          path: smarttubetv/build/outputs/apk/stbeta/release/*.apk
           if-no-files-found: error

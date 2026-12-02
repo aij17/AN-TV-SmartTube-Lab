@@ -31,7 +31,7 @@ with image.imports():
     from fastapi import Request, Response
 
 
-@app.cls(gpu="T4", scaledown_window=120, timeout=300, secrets=[modal.Secret.from_name("antv-lab-key")])
+@app.cls(gpu="L4", scaledown_window=300, timeout=300, secrets=[modal.Secret.from_name("antv-lab-key")])
 @modal.concurrent(max_inputs=4)
 class Separator:
     @modal.enter()

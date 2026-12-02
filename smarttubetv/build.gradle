@@ -109,6 +109,10 @@ android {
 
             if (keystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
+            } else {
+                // AN TV lab: without a lab key, sign the (faster, non-debuggable) release build with the debug key,
+                // which the lab workflow keeps in its cache so updates install over the previous build.
+                signingConfig signingConfigs.debug
             }
         }
         // Use same key for release and debug for testing

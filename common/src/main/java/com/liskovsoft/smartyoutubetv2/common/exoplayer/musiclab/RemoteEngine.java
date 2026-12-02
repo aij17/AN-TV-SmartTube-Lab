@@ -12,15 +12,18 @@ import java.util.Properties;
 
 /**
  * Worker-thread only. Sends one window of audio to the remove-music server and returns the voice track.
- * Up: mono IMA ADPCM (Python audioop layout) at half the player's rate, about 96 kbps, so the voice keeps its detail
- * up to 11-12 kHz. Down: the voice as Ogg Opus, 48 kHz mono at 48 kbps, decoded on the TV with MediaCodec; if this
- * TV cannot decode Opus the reply falls back to ADPCM. Every reply is checked against the original for a time offset
- * so the cross-fades between windows stay clean.
+ * Up: mono IMA ADPCM (Python audioop layout) at a third of the player's rate, about 64 kbps (a small upload keeps
+ * the round trip short on a weak line). Down: the voice as Ogg Opus, 48 kHz mono at 48 kbps, decoded on the TV with MediaCodec; if this
+ * TV cannot decode Opus the reply falls back to ADPCM. After a start or seek the first reply is checked against the
+ * original for a time offset (cross-fades stay clean); later windows reuse it, which keeps the TV's CPU free.
+ * The server separates with htdemucs_ft, the more thorough model, for less music left behind.
  */
 public final class RemoteEngine {
     private static final String TAG = "ANTV-Remote";
-    /** The wire carries every FACTOR-th sample: 24 kHz from 48 kHz (22.05 kHz from 44.1). */
-    private static final int FACTOR = 2;
+    /** The wire carries every FACTOR-th sample: 16 kHz from 48 kHz (14.7 kHz from 44.1). */
+    private static final int FACTOR = 3;
+    private static final String MODEL = "htdemucs_ft";
+    private static volatile int sLag;
     private static long sWarmedAt;
     private static volatile boolean sNoOpus;
     private final String url;
@@ -56,7 +59,7 @@ public final class RemoteEngine {
     }
 
     /** Interleaved float PCM in, same length out: the voice in every channel. */
-    public float[] process(float[] original, int channels, int rate) throws IOException {
+    public float[] process(float[] original, int channels, int rate, boolean align) throws IOException {
         int frames = original.length / channels;
         float[] mono = new float[frames];
         for (int i = 0; i < frames; i++) mono[i] = mono(original, channels, i);
@@ -87,7 +90,8 @@ public final class RemoteEngine {
             if (v.length < small) throw new IOException("short reply: " + v.length + " < " + small);
             voice = resample(v, rate / (float) FACTOR, rate, frames, (FACTOR - 1) / 2f);
         }
-        int lag = lag(mono, voice, rate);
+        int lag = sLag;
+        if (align) sLag = lag = lag(mono, voice, rate);
         float[] out = new float[original.length];
         for (int i = 0; i < frames; i++) {
             int j = Math.max(0, Math.min(frames - 1, i + lag));
@@ -139,10 +143,10 @@ public final class RemoteEngine {
         int bestLag = 0;
         for (int d = -max; d <= max; d++) {
             double c = 0;
-            for (int i = bestStart; i < bestStart + len; i += 2) c += mix[i] * voice[i + d];
+            for (int i = bestStart; i < bestStart + len; i += 4) c += mix[i] * voice[i + d];
             if (c > best) { best = c; bestLag = d; }
         }
-        double norm = best * 2 / Math.sqrt(mixEnergy * voiceEnergy);
+        double norm = best * 4 / Math.sqrt(mixEnergy * voiceEnergy);
         return norm > 0.3 ? bestLag : 0;
     }
 
@@ -155,7 +159,7 @@ public final class RemoteEngine {
     }
 
     private byte[] post(byte[] body, int wireRate, boolean opus) throws IOException {
-        HttpURLConnection http = (HttpURLConnection) new URL(url + "?fmt=adpcm&rate=" + wireRate + (opus ? "&out=opus" : "")).openConnection();
+        HttpURLConnection http = (HttpURLConnection) new URL(url + "?fmt=adpcm&model=" + MODEL + "&rate=" + wireRate + (opus ? "&out=opus" : "")).openConnection();
         try {
             http.setConnectTimeout(8000);
             http.setReadTimeout(25000);   // a cold server needs about 20 s; later windows have their own deadline

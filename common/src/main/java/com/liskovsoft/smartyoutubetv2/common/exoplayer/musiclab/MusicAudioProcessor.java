@@ -29,8 +29,12 @@ import java.util.concurrent.TimeUnit;
  */
 public final class MusicAudioProcessor implements AudioProcessor {
     private static final String TAG = "ANTV-Remote";
-    private static final int WINDOW_S = 12, HOP_S = 10, FIRST_WINDOW_S = 5, FIRST_HOP_S = 4;
-    private static final long DEADLINE_MS = 6000, SEEK_DEADLINE_MS = 15000, FIRST_DEADLINE_MS = 25000;
+    private static final int WINDOW_S = 10, HOP_S = 8, FIRST_WINDOW_S = 5, FIRST_HOP_S = 4;
+    /** Input held ahead of what has been sent: one window plus three hops, about 34 s, so requests can run ahead. */
+    private static final int AHEAD_HOPS = 3;
+    /** Clean sound goes to the AudioTrack in 10 ms pieces: a 10 s buffer would block the sink from feeding new input. */
+    private static final int SLICE_MS = 10;
+    private static final long DEADLINE_MS = 8000, SEEK_DEADLINE_MS = 15000, FIRST_DEADLINE_MS = 25000;
 
     private final Context context;
     // Two threads: a request for the old position may still be running when the one for the new position starts.
@@ -80,7 +84,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
 
     @Override public synchronized ByteBuffer getOutput() {
         if (!primed && (!ready.isEmpty() || ended)) primed = true;
-        ByteBuffer out = ready.pollFirst();
+        ByteBuffer out = slice();
         if (out == null && used > 0) {
             long now = SystemClock.elapsedRealtime();
             if (waitingSince == 0) waitingSince = now;
@@ -90,13 +94,26 @@ public final class MusicAudioProcessor implements AudioProcessor {
                 generation++;
                 emit(pending, null, hopNow(), windowNow());
                 fresh = false;
-                out = ready.pollFirst();
+                out = slice();
                 primed = true;
             }
         }
         if (out != null) waitingSince = 0;
         schedule();
         return out == null ? EMPTY_BUFFER : out;
+    }
+
+    /** The next 10 ms of the oldest clean window, or null when nothing is ready. */
+    private ByteBuffer slice() {
+        ByteBuffer head = ready.peekFirst();
+        if (head == null) return null;
+        int bytes = Math.max(2 * channels, rate * channels * 2 * SLICE_MS / 1000);
+        int n = Math.min(head.remaining(), bytes - bytes % (2 * channels));
+        ByteBuffer piece = head.duplicate().order(ByteOrder.nativeOrder());
+        piece.limit(piece.position() + n);
+        head.position(head.position() + n);
+        if (!head.hasRemaining()) ready.pollFirst();
+        return piece;
     }
 
     @Override public synchronized boolean isEnded() { return ended && runningToken != generation && used == 0 && ready.isEmpty(); }
@@ -120,7 +137,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
             channels = pendingChannels;
             chunk = rate * WINDOW_S * channels;
             hop = rate * HOP_S * channels;
-            if (pending == null || pending.length != chunk + hop) pending = new float[chunk + hop];
+            if (pending == null || pending.length != chunk + AHEAD_HOPS * hop) pending = new float[chunk + AHEAD_HOPS * hop];
         }
     }
 
@@ -163,6 +180,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
             return;
         }
         final int token = generation, ch = channels, sr = rate;
+        final boolean align = fresh;   // measure the reply's offset once after a start or seek, then reuse it
         final float[] input = Arrays.copyOf(pending, w);
         runningToken = token;
         worker.execute(() -> {
@@ -172,7 +190,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
                 RemoteEngine e = engine;
                 if (e == null) engine = e = new RemoteEngine(context);
                 long start = System.nanoTime();
-                clean = e.process(input, ch, sr);
+                clean = e.process(input, ch, sr, align);
                 Log.i(TAG, "window_ms=" + (System.nanoTime() - start) / 1000000);
             } catch (Exception | OutOfMemoryError e) {
                 error = e instanceof Exception ? (Exception) e : new Exception(e);

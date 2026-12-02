@@ -12,7 +12,7 @@ public final class MusicLabPrefs {
 
     public static boolean isLab(Context c) { return c.getPackageName().equals("com.antv.smarttube.lab"); }
 
-    public static boolean enabled(Context c) { return isLab(c) && c.getSharedPreferences(FILE, 0).getBoolean("enabled", false); }
+    public static boolean enabled(Context c) { return isLab(c) && c.getSharedPreferences(FILE, 0).getBoolean("enabled", true); }
 
     public static void setEnabled(Context c, boolean enabled) { c.getSharedPreferences(FILE, 0).edit().putBoolean("enabled", enabled).apply(); }
 

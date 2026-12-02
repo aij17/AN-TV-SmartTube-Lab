@@ -17,6 +17,7 @@ import time
 import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
+VERSION = "2026-12-02.df1"
 
 
 def df_shim():
@@ -178,10 +179,10 @@ class Separator:
             post = request.query_params.get("post", "df") != "none"
             audio, timing = self.separate_adpcm(raw, rate, model, out, post)
             return Response(content=audio, media_type="audio/ogg" if out == "opus" else "application/octet-stream",
-                            headers={"X-Timing": ",".join(f"{k}={v}" for k, v in timing.items())})
+                            headers={"X-Timing": ",".join(f"{k}={v}" for k, v in timing.items()), "X-Server": VERSION})
         try:
             audio, timing = self.separate(raw, model)
         except subprocess.CalledProcessError as e:
             return Response(status_code=415, content=e.stderr[-500:])
         return Response(content=audio, media_type="audio/ogg",
-                        headers={"X-Timing": ",".join(f"{k}={v}" for k, v in timing.items())})
+                        headers={"X-Timing": ",".join(f"{k}={v}" for k, v in timing.items()), "X-Server": VERSION})

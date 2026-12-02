@@ -36,6 +36,11 @@ jobs:
             echo "stopping $c"; modal container stop "$c" || true
           done
 
+      - name: What is running
+        run: |
+          modal app list || true
+          modal container list || true
+
       - name: Deploy
         run: |
           set -o pipefail

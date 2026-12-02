@@ -12,34 +12,19 @@ import java.util.Properties;
 
 /**
  * Worker-thread only. Sends one window of audio to the remove-music server and returns the voice track.
- * Up: mono IMA ADPCM (Python audioop layout) at a third of the player's rate, about 64 kbps (a small upload keeps
- * the round trip short on a weak line). Down: the voice as Ogg Opus, 48 kHz mono at 48 kbps, decoded on the TV with MediaCodec; if this
- * TV cannot decode Opus the reply falls back to ADPCM. After a start or seek the first reply is checked against the
- * original for a time offset (cross-fades stay clean); later windows reuse it, which keeps the TV's CPU free.
- * The server also says whether the window had music at all (X-Music), so the player can stop sending voice-only parts.
+ * Up: mono IMA ADPCM (Python audioop layout) at half the player's rate, about 96 kbps, so the voice keeps its detail
+ * up to 11-12 kHz. Down: the voice as Ogg Opus, 48 kHz mono at 48 kbps, decoded on the TV with MediaCodec; if this
+ * TV cannot decode Opus the reply falls back to ADPCM. Every reply is checked against the original for a time offset
+ * so the cross-fades between windows stay clean.
  */
 public final class RemoteEngine {
     private static final String TAG = "ANTV-Remote";
-    /** The wire carries every FACTOR-th sample: 16 kHz from 48 kHz (14.7 kHz from 44.1). */
-    private static final int FACTOR = 3;
-    private static final String MODEL = "htdemucs";
-    private static volatile int sLag;
+    /** The wire carries every FACTOR-th sample: 24 kHz from 48 kHz (22.05 kHz from 44.1). */
+    private static final int FACTOR = 2;
+    private static long sWarmedAt;
     private static volatile boolean sNoOpus;
     private final String url;
     private final String key;
-
-    /** One answer: the voice, and whether the server heard music in the window (null when it did not say). */
-    public static final class Answer {
-        public final float[] voice;
-        public final Boolean music;
-        Answer(float[] voice, Boolean music) { this.voice = voice; this.music = music; }
-    }
-
-    private static final class Reply {
-        final byte[] body;
-        final Boolean music;
-        Reply(byte[] body, Boolean music) { this.body = body; this.music = music; }
-    }
 
     public RemoteEngine(Context c) throws IOException {
         Properties p = new Properties();
@@ -49,34 +34,29 @@ public final class RemoteEngine {
         if (url.isEmpty() || key.isEmpty()) throw new IOException("remove-music server is not configured in this build");
     }
 
-    private static long sWokenAt;
-
-    /**
-     * Wakes a sleeping server the moment playback starts or seeks, while the first window's sound is still loading:
-     * the server sleeps 2 s after each request to save money, and waking it takes a few seconds. At most once per 5 s.
-     */
-    public static void wake(Context c) {
+    /** Wakes the server while the video is still loading, so the first window does not pay the ~20 s cold start. */
+    public static void warmUp(Context c) {
         synchronized (RemoteEngine.class) {
             long now = android.os.SystemClock.elapsedRealtime();
-            if (now - sWokenAt < 5000) return;
-            sWokenAt = now;
+            if (sWarmedAt != 0 && now - sWarmedAt < 90000) return;
+            sWarmedAt = now;
         }
         Context app = c.getApplicationContext();
         Thread t = new Thread(() -> {
             try {
                 long t0 = System.nanoTime();
                 new RemoteEngine(app).post(Adpcm.encode(new short[8000]), 16000, false);
-                Log.i(TAG, "wake ms=" + (System.nanoTime() - t0) / 1000000);
+                Log.i(TAG, "warm-up ms=" + (System.nanoTime() - t0) / 1000000);
             } catch (Exception e) {
-                Log.w(TAG, "wake failed: " + e);
+                Log.w(TAG, "warm-up failed: " + e);
             }
-        }, TAG + "-wake");
+        }, TAG + "-warm");
         t.setDaemon(true);
         t.start();
     }
 
     /** Interleaved float PCM in, same length out: the voice in every channel. */
-    public Answer process(float[] original, int channels, int rate, boolean align) throws IOException {
+    public float[] process(float[] original, int channels, int rate) throws IOException {
         int frames = original.length / channels;
         float[] mono = new float[frames];
         for (int i = 0; i < frames; i++) mono[i] = mono(original, channels, i);
@@ -90,8 +70,7 @@ public final class RemoteEngine {
         }
         boolean opus = !sNoOpus;
         long t0 = System.nanoTime();
-        Reply answer = post(Adpcm.encode(down), rate / FACTOR, opus);
-        byte[] reply = answer.body;
+        byte[] reply = post(Adpcm.encode(down), rate / FACTOR, opus);
         long t1 = System.nanoTime();
         float[] voice;
         if (opus) {
@@ -108,9 +87,7 @@ public final class RemoteEngine {
             if (v.length < small) throw new IOException("short reply: " + v.length + " < " + small);
             voice = resample(v, rate / (float) FACTOR, rate, frames, (FACTOR - 1) / 2f);
         }
-        long t2 = System.nanoTime();
-        int lag = sLag;
-        if (align) sLag = lag = lag(mono, voice, rate);
+        int lag = lag(mono, voice, rate);
         float[] out = new float[original.length];
         for (int i = 0; i < frames; i++) {
             int j = Math.max(0, Math.min(frames - 1, i + lag));
@@ -119,8 +96,8 @@ public final class RemoteEngine {
             for (int c = 0; c < channels; c++) out[i * channels + c] = v;
         }
         Log.i(TAG, "seconds=" + (frames / (float) rate) + " sent=" + down.length / 2 + "B got=" + reply.length + "B "
-                + (opus ? "opus" : "adpcm") + " lag=" + lag + " music=" + answer.music + " round_trip_ms=" + (t1 - t0) / 1000000 + " decode_ms=" + (t2 - t1) / 1000000);
-        return new Answer(out, answer.music);
+                + (opus ? "opus" : "adpcm") + " lag=" + lag + " round_trip_ms=" + (t1 - t0) / 1000000);
+        return out;
     }
 
     /**
@@ -162,10 +139,10 @@ public final class RemoteEngine {
         int bestLag = 0;
         for (int d = -max; d <= max; d++) {
             double c = 0;
-            for (int i = bestStart; i < bestStart + len; i += 4) c += mix[i] * voice[i + d];
+            for (int i = bestStart; i < bestStart + len; i += 2) c += mix[i] * voice[i + d];
             if (c > best) { best = c; bestLag = d; }
         }
-        double norm = best * 4 / Math.sqrt(mixEnergy * voiceEnergy);
+        double norm = best * 2 / Math.sqrt(mixEnergy * voiceEnergy);
         return norm > 0.3 ? bestLag : 0;
     }
 
@@ -177,21 +154,11 @@ public final class RemoteEngine {
         return s / channels;
     }
 
-    /** One retry on a network error: a dropped request comes back in a few seconds instead of playing the music. */
-    private Reply post(byte[] body, int wireRate, boolean opus) throws IOException {
-        try {
-            return postOnce(body, wireRate, opus);
-        } catch (java.net.SocketTimeoutException | java.net.SocketException e) {
-            Log.w(TAG, "retrying after " + e);
-            return postOnce(body, wireRate, opus);
-        }
-    }
-
-    private Reply postOnce(byte[] body, int wireRate, boolean opus) throws IOException {
-        HttpURLConnection http = (HttpURLConnection) new URL(url + "?fmt=adpcm&model=" + MODEL + "&rate=" + wireRate + (opus ? "&out=opus" : "")).openConnection();
+    private byte[] post(byte[] body, int wireRate, boolean opus) throws IOException {
+        HttpURLConnection http = (HttpURLConnection) new URL(url + "?fmt=adpcm&rate=" + wireRate + (opus ? "&out=opus" : "")).openConnection();
         try {
             http.setConnectTimeout(8000);
-            http.setReadTimeout(12000);   // a sleeping server needs a few seconds to wake; the player has its own deadline
+            http.setReadTimeout(25000);   // a cold server needs about 20 s; later windows have their own deadline
             http.setDoOutput(true);
             http.setRequestMethod("POST");
             http.setRequestProperty("X-Key", key);
@@ -202,15 +169,13 @@ public final class RemoteEngine {
             if (code != 200) throw new IOException("server answered " + code);
             String timing = http.getHeaderField("X-Timing");
             if (timing != null) Log.i(TAG, "server " + timing);
-            String music = http.getHeaderField("X-Music");
             try (InputStream in = http.getInputStream(); ByteArrayOutputStream b = new ByteArrayOutputStream(body.length)) {
                 byte[] block = new byte[16384];
                 int n;
                 while ((n = in.read(block)) != -1) b.write(block, 0, n);
-                return new Reply(b.toByteArray(), music == null ? null : "1".equals(music.trim()));
+                return b.toByteArray();
             }
         } finally {
-            // Always a fresh connection: a pooled one the server already closed made a request hang until the timeout.
             http.disconnect();
         }
     }

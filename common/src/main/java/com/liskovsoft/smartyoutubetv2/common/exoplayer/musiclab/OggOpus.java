@@ -11,7 +11,7 @@ import java.util.List;
 
 /** Ogg Opus (one mono stream, 48 kHz) to 16-bit PCM with Android's own Opus decoder. Worker thread only. */
 final class OggOpus {
-    private static final long WAIT_US = 2_000;
+    private static final long TIMEOUT_US = 10_000;
 
     private OggOpus() { }
 
@@ -37,31 +37,26 @@ final class OggOpus {
             long pts = 0;
             boolean inputDone = false, outputDone = false;
             int idle = 0;
-            // Feed every free input buffer and take every ready output without waiting; wait 2 ms only when nothing
-            // moved (a 10 ms wait per packet made a 20 s reply take seconds on a slow TV).
             while (!outputDone) {
-                boolean moved = false;
-                while (!inputDone) {
-                    int in = codec.dequeueInputBuffer(0);
-                    if (in < 0) break;
-                    ByteBuffer buf = codec.getInputBuffer(in);
-                    if (next < packets.size()) {
-                        byte[] p = packets.get(next++);
-                        buf.clear();
-                        buf.put(p);
-                        codec.queueInputBuffer(in, 0, p.length, pts, 0);
-                        pts += frameUs(p);
-                    } else {
-                        codec.queueInputBuffer(in, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                        inputDone = true;
+                if (!inputDone) {
+                    int in = codec.dequeueInputBuffer(TIMEOUT_US);
+                    if (in >= 0) {
+                        ByteBuffer buf = codec.getInputBuffer(in);
+                        if (next < packets.size()) {
+                            byte[] p = packets.get(next++);
+                            buf.clear();
+                            buf.put(p);
+                            codec.queueInputBuffer(in, 0, p.length, pts, 0);
+                            pts += frameUs(p);
+                        } else {
+                            codec.queueInputBuffer(in, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            inputDone = true;
+                        }
                     }
-                    moved = true;
                 }
-                int out;
-                while ((out = codec.dequeueOutputBuffer(info, moved ? 0 : WAIT_US)) >= 0
-                        || out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || out == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
-                    if (out < 0) continue;
-                    moved = true;
+                int out = codec.dequeueOutputBuffer(info, TIMEOUT_US);
+                if (out >= 0) {
+                    idle = 0;
                     if (info.size > 0) {
                         ByteBuffer buf = codec.getOutputBuffer(out);
                         byte[] chunk = new byte[info.size];
@@ -70,10 +65,10 @@ final class OggOpus {
                         pcm.write(chunk, 0, chunk.length);
                     }
                     codec.releaseOutputBuffer(out, false);
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) { outputDone = true; break; }
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
+                } else if (inputDone && ++idle > 300) {
+                    throw new IOException("Opus decoder stalled");
                 }
-                if (moved) idle = 0;
-                else if (++idle > 1500) throw new IOException("Opus decoder stalled");
             }
         } finally {
             try { codec.stop(); } catch (RuntimeException ignored) { }

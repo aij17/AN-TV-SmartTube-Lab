@@ -49,6 +49,32 @@ public final class RemoteEngine {
         if (url.isEmpty() || key.isEmpty()) throw new IOException("remove-music server is not configured in this build");
     }
 
+    private static long sWokenAt;
+
+    /**
+     * Wakes a sleeping server the moment playback starts or seeks, while the first window's sound is still loading:
+     * the server sleeps 2 s after each request to save money, and waking it takes a few seconds. At most once per 5 s.
+     */
+    public static void wake(Context c) {
+        synchronized (RemoteEngine.class) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - sWokenAt < 5000) return;
+            sWokenAt = now;
+        }
+        Context app = c.getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                long t0 = System.nanoTime();
+                new RemoteEngine(app).post(Adpcm.encode(new short[1600]), 16000, false);
+                Log.i(TAG, "wake ms=" + (System.nanoTime() - t0) / 1000000);
+            } catch (Exception e) {
+                Log.w(TAG, "wake failed: " + e);
+            }
+        }, TAG + "-wake");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** Interleaved float PCM in, same length out: the voice in every channel. */
     public Answer process(float[] original, int channels, int rate, boolean align) throws IOException {
         int frames = original.length / channels;

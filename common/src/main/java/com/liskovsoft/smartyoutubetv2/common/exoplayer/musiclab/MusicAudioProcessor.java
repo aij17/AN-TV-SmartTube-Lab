@@ -153,6 +153,7 @@ public final class MusicAudioProcessor implements AudioProcessor {
         waitingSince = 0;
         quiet = false;
         quietAnswers = 0;
+        if (active) RemoteEngine.wake(context);                       // start or seek: wake the server now
         if (pendingRate > 0 && pendingChannels > 0) {
             rate = pendingRate;
             channels = pendingChannels;

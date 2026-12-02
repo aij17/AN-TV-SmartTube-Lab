@@ -45,6 +45,7 @@ jobs:
           set -o pipefail
           COLUMNS=400 modal deploy server/modal_app.py | tee deploy.log
       - name: Speed test (cold, then warm)
+        timeout-minutes: 12
         run: |
           export URL=$(grep -oE 'https://[^ ]*remove-music[^ ]*modal\.run' deploy.log | head -1)
           echo "endpoint: $URL"
@@ -54,7 +55,7 @@ jobs:
             -filter_complex amix=inputs=2 -ac 2 -c:a libopus -b:a 64k clip.webm
           ls -l clip.webm
           for run in cold warm warm; do
-            curl -sS -o out.ogg -D h.txt -w "$run: HTTP %{http_code} total=%{time_total}s up=%{size_upload}B down=%{size_download}B\n" \
+            curl -sS --max-time 180 -o out.ogg -D h.txt -w "$run: HTTP %{http_code} total=%{time_total}s up=%{size_upload}B down=%{size_download}B\n" \
               -H "X-Key: $LAB_KEY" --data-binary @clip.webm "$URL"
             grep -i x-timing h.txt || true
           done
@@ -83,3 +84,7 @@ jobs:
           PY
           ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -show_entries format=duration -of compact voice.ogg || true
           echo "without key:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" --data-binary @clip.webm "$URL"
+
+      - name: Server logs (last minute)
+        if: always()
+        run: timeout 40 modal app logs antv-remove-music 2>&1 | tail -80 || true

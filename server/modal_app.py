@@ -42,7 +42,7 @@ def bake_df():
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .apt_install("ffmpeg")
+    .apt_install("ffmpeg", "git")
     .pip_install("torch==2.3.1", "torchaudio==2.3.1", "numpy<2", "fastapi[standard]")
     .pip_install("demucs==4.0.1")
     .pip_install("deepfilternet==0.5.6")

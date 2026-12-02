@@ -65,7 +65,7 @@ public final class RemoteEngine {
         Thread t = new Thread(() -> {
             try {
                 long t0 = System.nanoTime();
-                new RemoteEngine(app).post(Adpcm.encode(new short[1600]), 16000, false);
+                new RemoteEngine(app).post(Adpcm.encode(new short[8000]), 16000, false);
                 Log.i(TAG, "wake ms=" + (System.nanoTime() - t0) / 1000000);
             } catch (Exception e) {
                 Log.w(TAG, "wake failed: " + e);

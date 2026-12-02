@@ -3,10 +3,11 @@
 POST /  headers: X-Key: <LAB_KEY>
   default:          body is any audio ffmpeg reads; returns audio/ogg (Opus 96 kbps) of the same length.
   ?fmt=adpcm&rate=R: body is mono IMA ADPCM (Python audioop layout) at R Hz; returns the voice in the same
-                    format, same sample count. &out=opus returns it as 48 kHz mono Ogg Opus (48 kbps) instead.
+                    format, same sample count. &out=opus returns it as 48 kHz mono Ogg Opus (64 kbps) instead.
   query model=htdemucs (default) | htdemucs_ft
         post=df (default for fmt=adpcm) | none: after Demucs keeps the "vocals" stem, DeepFilterNet3 keeps only speech,
         which removes what Demucs lets through as voice (flutes, whistles, pads).
+  reply header X-Music: 1 when the window had instruments, 0 when it was voice only (the TV then stops sending).
 """
 import audioop
 import os
@@ -17,7 +18,11 @@ import time
 import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
-VERSION = "2026-12-02.cheap1"
+VERSION = "2026-12-02.cheap2"
+# Above this share of non-voice energy a window counts as having music (the TV stops sending when it finds none).
+MUSIC_FOUND = 0.12
+# Voice loudness after separation: speech is brought up to about -20 dBFS (at most +12 dB), peaks soft-limited.
+TARGET_RMS, MAX_GAIN = 0.1, 4.0
 
 
 def df_shim():
@@ -58,11 +63,15 @@ with image.imports():
     from fastapi import Request, Response
 
 
-@app.cls(gpu="T4", scaledown_window=20, timeout=300, secrets=[modal.Secret.from_name("antv-lab-key")])
+# Cost: the container sleeps 2 s after the last request (Modal bills every second it is up) and restarts from a memory
+# snapshot, so a restart costs a few seconds instead of ~13. At most two containers, so a leaked key cannot run up a bill.
+@app.cls(gpu="T4", scaledown_window=2, max_containers=2, timeout=300, enable_memory_snapshot=True,
+         secrets=[modal.Secret.from_name("antv-lab-key")])
 @modal.concurrent(max_inputs=4)
 class Separator:
-    @modal.enter()
+    @modal.enter(snap=True)
     def load(self):
+        """Runs once before the snapshot (no GPU here): imports and the Demucs weights in memory."""
         import torch
         from demucs.pretrained import get_model
         self.torch = torch
@@ -70,12 +79,31 @@ class Separator:
         for name in MODELS:
             m = get_model(name)
             m.eval()
-            m.to("cuda")
             self.models[name] = m
+
+    @modal.enter(snap=False)
+    def to_gpu(self):
+        for m in self.models.values():
+            m.to("cuda")
         df_shim()  # torchaudio 2.x moved a class DeepFilterNet 0.5.6 imports
         from df.enhance import enhance, init_df
         self.df_model, self.df_state, _ = init_df()
         self.df_enhance = enhance
+
+    def louder(self, voice):
+        """Brings quiet speech up (gain from the voiced parts only, capped) and soft-limits the peaks."""
+        torch = self.torch
+        frames = voice[: voice.shape[0] // 480 * 480].view(-1, 480)
+        rms = frames.pow(2).mean(1).sqrt()
+        active = rms[rms > 0.003]
+        if active.numel() == 0:
+            return voice
+        level = active.pow(2).mean().sqrt()
+        gain = float(torch.clamp(TARGET_RMS / level, 1.0, MAX_GAIN))
+        if gain <= 1.01:
+            return voice
+        y = voice * gain
+        return torch.where(y.abs() > 0.7, torch.sign(y) * (0.7 + 0.3 * torch.tanh((y.abs() - 0.7) / 0.3)), y)
 
     def speech_only(self, voice48):
         """DeepFilterNet3 on a 48 kHz mono tensor: keeps speech, removes the rest (no attenuation limit)."""
@@ -130,11 +158,25 @@ class Separator:
         out_fmt = out
         with torch.no_grad():
             out = apply_model(m, ((x - mean) / std)[None], shifts=0, split=True, overlap=0.1, progress=False)[0]
-        voice = (out[m.sources.index("vocals")] * std + mean).mean(0)
+        vocals = m.sources.index("vocals")
+        voice = (out[vocals] * std + mean).mean(0)
+        # Share of the sound that is not voice (instruments): the TV skips windows when there is none.
+        mix_rms = float(x.pow(2).mean().sqrt())
+        if mix_rms > 0.003:
+            rest = out.sum(0) - out[vocals]
+            music = float(rest.pow(2).mean().sqrt() / (((x - mean) / std).pow(2).mean().sqrt() + 1e-8))
+        else:
+            music = 0.0
         t_sep = time.perf_counter()
         voice48 = AF.resample(voice, m.samplerate, 48000)
         if post:
-            voice48 = self.speech_only(voice48.clamp(-1, 1)).to(voice48.device)
+            before = voice48.clamp(-1, 1)
+            voice48 = self.speech_only(before).to(voice48.device)
+            # A flute or whistle Demucs kept as "voice" is what DeepFilterNet takes out: count it as music too.
+            if mix_rms > 0.003:
+                n48 = min(before.shape[0], voice48.shape[0])
+                music = max(music, float((before[:n48] - voice48[:n48]).pow(2).mean().sqrt()) / mix_rms)
+        voice48 = self.louder(voice48)
         t_post = time.perf_counter()
         if out_fmt == "opus":
             # 48 kHz mono Opus, 48 kbps: cleaner than ADPCM at half the size. The decoder drops the pre-skip, so
@@ -143,11 +185,11 @@ class Separator:
             t2 = time.perf_counter()
             enc = subprocess.run(
                 ["ffmpeg", "-v", "error", "-f", "f32le", "-ac", "1", "-ar", "48000", "-i", "-",
-                 "-c:a", "libopus", "-b:a", "48k", "-application", "audio", "-frame_duration", "20", "-f", "ogg", "-"],
+                 "-c:a", "libopus", "-b:a", "64k", "-application", "audio", "-frame_duration", "20", "-f", "ogg", "-"],
                 input=v48.tobytes(), check=True, capture_output=True).stdout
             t3 = time.perf_counter()
             return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t_sep - t1, 2),
-                         "speech": round(t_post - t_sep, 2), "encode": round(t3 - t2, 2)}
+                         "speech": round(t_post - t_sep, 2), "encode": round(t3 - t2, 2), "music": round(music, 3)}
         voice = AF.resample(voice48, 48000, rate)
         voice = torch.nn.functional.pad(voice, (0, max(0, n - voice.shape[0])))[:n]
         t2 = time.perf_counter()
@@ -156,7 +198,8 @@ class Separator:
             ints = np.append(ints, np.int16(0))
         enc = audioop.lin2adpcm(ints.tobytes(), 2, None)[0]
         t3 = time.perf_counter()
-        return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t2 - t1, 2), "encode": round(t3 - t2, 2)}
+        return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t2 - t1, 2), "encode": round(t3 - t2, 2),
+                     "music": round(music, 3)}
 
     @modal.fastapi_endpoint(method="POST")
     async def remove_music(self, request: Request):
@@ -178,7 +221,8 @@ class Separator:
             post = request.query_params.get("post", "df") != "none"
             audio, timing = self.separate_adpcm(raw, rate, model, out, post)
             return Response(content=audio, media_type="audio/ogg" if out == "opus" else "application/octet-stream",
-                            headers={"X-Timing": ",".join(f"{k}={v}" for k, v in timing.items()), "X-Server": VERSION})
+                            headers={"X-Timing": ",".join(f"{k}={v}" for k, v in timing.items()), "X-Server": VERSION,
+                                     "X-Music": "1" if timing["music"] >= MUSIC_FOUND else "0"})
         try:
             audio, timing = self.separate(raw, model)
         except subprocess.CalledProcessError as e:

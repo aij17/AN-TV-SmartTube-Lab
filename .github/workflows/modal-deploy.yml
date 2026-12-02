@@ -69,7 +69,14 @@ jobs:
               t = time.time()
               with urllib.request.urlopen(req, timeout=60) as r:
                   out = r.read()
-                  print(f"adpcm: HTTP {r.status} {time.time() - t:.2f}s sent={len(body)}B got={len(out)}B same_length={len(out) == len(body)} {r.headers.get('X-Timing')}")
+                  print(f"adpcm: HTTP {r.status} {time.time() - t:.2f}s sent={len(body)}B got={len(out)}B same_length={len(out) == len(body)} {r.headers.get('X-Timing')} music={r.headers.get('X-Music')}")
+          for pause in (15, 15):
+              time.sleep(pause)   # the container sleeps 2 s after a request: this measures a restart from the snapshot
+              req = urllib.request.Request(os.environ["URL"] + "?fmt=adpcm&rate=16000&out=opus", data=body, headers={"X-Key": os.environ["LAB_KEY"]})
+              t = time.time()
+              with urllib.request.urlopen(req, timeout=120) as r:
+                  r.read()
+                  print(f"after {pause} s asleep: {time.time() - t:.2f}s {r.headers.get('X-Timing')} music={r.headers.get('X-Music')} server={r.headers.get('X-Server')}")
           req = urllib.request.Request(os.environ["URL"] + "?fmt=adpcm&model=htdemucs_ft&rate=16000&out=opus", data=body, headers={"X-Key": os.environ["LAB_KEY"]})
           t = time.time()
           with urllib.request.urlopen(req, timeout=60) as r:

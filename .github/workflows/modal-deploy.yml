@@ -6,6 +6,10 @@ on:
       test_seconds:
         description: "Length of the test clip sent after deploy (seconds)"
         default: "60"
+      restart:
+        description: "Stop running containers first (a busy old version otherwise keeps answering)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,6 +29,13 @@ jobs:
       - run: pip install modal "fastapi[standard]"
       - name: Store the access key on Modal
         run: modal secret create antv-lab-key LAB_KEY="$LAB_KEY" --force
+      - name: Stop the running version
+        if: ${{ inputs.restart }}
+        run: |
+          for c in $(modal container list --json | python -c "import json,sys; print(' '.join(x.get('Container ID', x.get('container_id','')) for x in json.load(sys.stdin) if 'remove-music' in json.dumps(x)))"); do
+            echo "stopping $c"; modal container stop "$c" || true
+          done
+
       - name: Deploy
         run: |
           set -o pipefail

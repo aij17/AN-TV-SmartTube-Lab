@@ -5,6 +5,8 @@ POST /  headers: X-Key: <LAB_KEY>
   ?fmt=adpcm&rate=R: body is mono IMA ADPCM (Python audioop layout) at R Hz; returns the voice in the same
                     format, same sample count. &out=opus returns it as 48 kHz mono Ogg Opus (48 kbps) instead.
   query model=htdemucs (default) | htdemucs_ft
+        post=df (default for fmt=adpcm) | none: after Demucs keeps the "vocals" stem, DeepFilterNet3 keeps only speech,
+        which removes what Demucs lets through as voice (flutes, whistles, pads).
 """
 import audioop
 import os
@@ -21,8 +23,11 @@ image = (
     .apt_install("ffmpeg")
     .pip_install("torch==2.3.1", "torchaudio==2.3.1", "numpy<2", "fastapi[standard]")
     .pip_install("demucs==4.0.1")
+    .pip_install("deepfilternet==0.5.6")
     # Bake the weights into the image so a cold start does not download them.
     .run_commands("python -c \"from demucs.pretrained import get_model; [get_model(m) for m in ('htdemucs','htdemucs_ft')]\"")
+    .add_local_python_source("antv_df_shim", copy=True)
+    .run_commands("python -c \"import antv_df_shim; from df.enhance import init_df; init_df()\"")
 )
 
 app = modal.App("antv-remove-music", image=image)
@@ -45,6 +50,15 @@ class Separator:
             m.eval()
             m.to("cuda")
             self.models[name] = m
+        import antv_df_shim  # noqa: F401  (torchaudio 2.x moved a class DeepFilterNet 0.5.6 imports)
+        from df.enhance import enhance, init_df
+        self.df_model, self.df_state, _ = init_df()
+        self.df_enhance = enhance
+
+    def speech_only(self, voice48):
+        """DeepFilterNet3 on a 48 kHz mono tensor: keeps speech, removes the rest (no attenuation limit)."""
+        with self.torch.no_grad():
+            return self.df_enhance(self.df_model, self.df_state, voice48[None].float().cpu(), pad=True)[0]
 
     def separate(self, raw: bytes, model: str) -> tuple[bytes, dict]:
         import numpy as np
@@ -76,7 +90,7 @@ class Separator:
         t3 = time.perf_counter()
         return enc, {"seconds": round(seconds, 2), "decode": round(t1 - t0, 2), "separate": round(t2 - t1, 2), "encode": round(t3 - t2, 2)}
 
-    def separate_adpcm(self, raw: bytes, rate: int, model: str, out: str = "adpcm") -> tuple[bytes, dict]:
+    def separate_adpcm(self, raw: bytes, rate: int, model: str, out: str = "adpcm", post: bool = True) -> tuple[bytes, dict]:
         import numpy as np
         import torchaudio.functional as AF
         from demucs.apply import apply_model
@@ -95,18 +109,24 @@ class Separator:
         with torch.no_grad():
             out = apply_model(m, ((x - mean) / std)[None], shifts=0, split=True, overlap=0.1, progress=False)[0]
         voice = (out[m.sources.index("vocals")] * std + mean).mean(0)
+        t_sep = time.perf_counter()
+        voice48 = AF.resample(voice, m.samplerate, 48000)
+        if post:
+            voice48 = self.speech_only(voice48.clamp(-1, 1)).to(voice48.device)
+        t_post = time.perf_counter()
         if out_fmt == "opus":
             # 48 kHz mono Opus, 48 kbps: cleaner than ADPCM at half the size. The decoder drops the pre-skip, so
             # sample 0 still lines up with the window's first sample.
-            v48 = AF.resample(voice, m.samplerate, 48000).clamp(-1, 1).cpu().numpy().astype(np.float32)
+            v48 = voice48.clamp(-1, 1).cpu().numpy().astype(np.float32)
             t2 = time.perf_counter()
             enc = subprocess.run(
                 ["ffmpeg", "-v", "error", "-f", "f32le", "-ac", "1", "-ar", "48000", "-i", "-",
                  "-c:a", "libopus", "-b:a", "48k", "-application", "audio", "-frame_duration", "20", "-f", "ogg", "-"],
                 input=v48.tobytes(), check=True, capture_output=True).stdout
             t3 = time.perf_counter()
-            return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t2 - t1, 2), "encode": round(t3 - t2, 2)}
-        voice = AF.resample(voice, m.samplerate, rate)
+            return enc, {"seconds": round(n / rate, 2), "decode": round(t1 - t0, 2), "separate": round(t_sep - t1, 2),
+                         "speech": round(t_post - t_sep, 2), "encode": round(t3 - t2, 2)}
+        voice = AF.resample(voice48, 48000, rate)
         voice = torch.nn.functional.pad(voice, (0, max(0, n - voice.shape[0])))[:n]
         t2 = time.perf_counter()
         ints = (voice.clamp(-1, 32767 / 32768) * 32768).round().to(torch.int16).cpu().numpy()
@@ -134,7 +154,8 @@ class Separator:
             if not 8000 <= rate <= 48000:
                 return Response(status_code=400, content="bad rate")
             out = "opus" if request.query_params.get("out") == "opus" else "adpcm"
-            audio, timing = self.separate_adpcm(raw, rate, model, out)
+            post = request.query_params.get("post", "df") != "none"
+            audio, timing = self.separate_adpcm(raw, rate, model, out, post)
             return Response(content=audio, media_type="audio/ogg" if out == "opus" else "application/octet-stream",
                             headers={"X-Timing": ",".join(f"{k}={v}" for k, v in timing.items())})
         try:

@@ -40,6 +40,10 @@ public class CustomOverridesRenderersFactory extends CustomRenderersFactoryBase 
         super(activity);
 
         musicLabContext = activity.getApplicationContext();
+        if (com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.MusicLabPrefs.enabled(musicLabContext)) {
+            // Wake the remove-music server now, while the video is still being fetched, not when sound starts.
+            com.liskovsoft.smartyoutubetv2.common.exoplayer.musiclab.RemoteEngine.warmUp(musicLabContext);
+        }
         mPlayerData = PlayerData.instance(activity);
         mPlayerTweaksData = PlayerTweaksData.instance(activity);
 

@@ -18,6 +18,28 @@ import modal
 
 MODELS = ("htdemucs", "htdemucs_ft")
 
+
+def df_shim():
+    """DeepFilterNet 0.5.6 imports torchaudio.backend.common.AudioMetaData, which newer torchaudio moved. Provide it."""
+    import sys
+    import types
+    try:
+        import torchaudio.backend.common  # noqa: F401
+    except Exception:
+        import torchaudio
+        common = types.ModuleType("torchaudio.backend.common")
+        common.AudioMetaData = getattr(torchaudio, "AudioMetaData", object)
+        backend = sys.modules.get("torchaudio.backend") or types.ModuleType("torchaudio.backend")
+        backend.common = common
+        sys.modules["torchaudio.backend"] = backend
+        sys.modules["torchaudio.backend.common"] = common
+
+
+def bake_df():
+    df_shim()
+    from df.enhance import init_df
+    init_df()
+
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("ffmpeg")
@@ -26,8 +48,7 @@ image = (
     .pip_install("deepfilternet==0.5.6")
     # Bake the weights into the image so a cold start does not download them.
     .run_commands("python -c \"from demucs.pretrained import get_model; [get_model(m) for m in ('htdemucs','htdemucs_ft')]\"")
-    .add_local_python_source("antv_df_shim", copy=True)
-    .run_commands("python -c \"import antv_df_shim; from df.enhance import init_df; init_df()\"")
+    .run_function(bake_df)
 )
 
 app = modal.App("antv-remove-music", image=image)
@@ -50,7 +71,7 @@ class Separator:
             m.eval()
             m.to("cuda")
             self.models[name] = m
-        import antv_df_shim  # noqa: F401  (torchaudio 2.x moved a class DeepFilterNet 0.5.6 imports)
+        df_shim()  # torchaudio 2.x moved a class DeepFilterNet 0.5.6 imports
         from df.enhance import enhance, init_df
         self.df_model, self.df_state, _ = init_df()
         self.df_enhance = enhance

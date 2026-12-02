@@ -13,5 +13,5 @@ jobs:
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
     steps:
       - run: pip install -q modal
-      - run: modal app stop antv-remove-music
+      - run: modal app stop antv-remove-music --yes
       - run: modal app list

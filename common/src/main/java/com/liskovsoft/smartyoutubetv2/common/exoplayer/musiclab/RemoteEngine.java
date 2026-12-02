@@ -177,24 +177,24 @@ public final class RemoteEngine {
         return s / channels;
     }
 
+    /** One retry on a network error: a dropped request comes back in a few seconds instead of playing the music. */
     private Reply post(byte[] body, int wireRate, boolean opus) throws IOException {
         try {
-            return post(body, wireRate, opus, 12000);
-        } catch (java.net.SocketTimeoutException e) {
-            Log.w(TAG, "no answer in 12 s, trying once more");   // a lost request on a weak line: ask again, fast
-            return post(body, wireRate, opus, 12000);
+            return postOnce(body, wireRate, opus);
+        } catch (java.net.SocketTimeoutException | java.net.SocketException e) {
+            Log.w(TAG, "retrying after " + e);
+            return postOnce(body, wireRate, opus);
         }
     }
 
-    private Reply post(byte[] body, int wireRate, boolean opus, int readTimeout) throws IOException {
+    private Reply postOnce(byte[] body, int wireRate, boolean opus) throws IOException {
         HttpURLConnection http = (HttpURLConnection) new URL(url + "?fmt=adpcm&model=" + MODEL + "&rate=" + wireRate + (opus ? "&out=opus" : "")).openConnection();
         try {
             http.setConnectTimeout(8000);
-            http.setReadTimeout(readTimeout);   // a sleeping server needs a few seconds to wake; the player has its own deadline
+            http.setReadTimeout(12000);   // a sleeping server needs a few seconds to wake; the player has its own deadline
             http.setDoOutput(true);
             http.setRequestMethod("POST");
             http.setRequestProperty("X-Key", key);
-            http.setRequestProperty("Connection", "close");
             http.setRequestProperty("Content-Type", "application/octet-stream");
             http.setFixedLengthStreamingMode(body.length);
             try (OutputStream o = http.getOutputStream()) { o.write(body); }
@@ -210,8 +210,7 @@ public final class RemoteEngine {
                 return new Reply(b.toByteArray(), music == null ? null : "1".equals(music.trim()));
             }
         } finally {
-            // A fresh connection every time: the server sleeps between windows and drops idle connections, and a reused
-            // dead one hung a request until the read timeout.
+            // Always a fresh connection: a pooled one the server already closed made a request hang until the timeout.
             http.disconnect();
         }
     }
